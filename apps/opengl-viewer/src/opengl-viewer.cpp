@@ -201,10 +201,6 @@ OpenGlViewer::OpenGlViewer(Mgtt::Window::GlfwContext&& context,
       ibl_(std::move(ibl)) {
   scene_.shader = std::move(pbrShader);
   uniforms_.Cache(scene_.shader.GetProgramId());
-
-  window_.SetFramebufferSizeCallback(FramebufferSizeCallback);
-  auto [fbWidth, fbHeight] = window_.GetFramebufferSize();
-  glViewport(0, 0, fbWidth, fbHeight);
 }
 
 OpenGlViewer::~OpenGlViewer() {
@@ -311,6 +307,12 @@ void OpenGlViewer::RenderFrame() {
     window_.SwapBuffersAndPollEvents();
     return;
   }
+
+  // Set every frame from the framebuffer size (pixels, larger than the window
+  // size on HiDPI). Robust against anything else that changed the viewport,
+  // without relying on a resize callback.
+  auto [fbWidth, fbHeight] = window_.GetFramebufferSize();
+  glViewport(0, 0, fbWidth, fbHeight);
 
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -547,11 +549,6 @@ void OpenGlViewer::PanelLight() {
   ImGui::Dummy(ImVec2(0, 5));
   ImGui::Checkbox("Show env map", &showEnvMap_);
   ImGui::EndTabItem();
-}
-
-// Helpers
-void OpenGlViewer::FramebufferSizeCallback(GLFWwindow*, int width, int height) {
-  glViewport(0, 0, width, height);
 }
 
 }  // namespace Mgtt::Apps

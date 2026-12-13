@@ -25,8 +25,10 @@
 #include <gl-test-fixture.h>
 #include <gtest/gtest.h>
 #include <scene-uploader.h>
+#include <stb_image.h>
 #include <usd-scene-importer.h>
 
+#include <cstdlib>
 #include <string>
 
 namespace Mgtt::Rendering::Test {
@@ -37,6 +39,8 @@ const ShaderPaths kPbrShaderPaths{"assets/shader/core/pbr.vert",
                                   "assets/shader/core/pbr.frag"};
 constexpr const char* kCatPlane =
     "assets/scenes/texture-cat/texture-cat-plane.usda";
+constexpr const char* kCatTexture =
+    "assets/scenes/texture-cat/textures/texture-cat.jpg";
 
 }  // namespace
 
@@ -83,6 +87,37 @@ TEST_F(UsdSceneImporterTest, LoadThenUploadTexturedPlane) {
     EXPECT_GT(texture.id, 0u) << key;
   }
   EXPECT_EQ(TakeGlError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
+TEST_F(UsdSceneImporterTest, TexturePixelsMatchSourceImage) {
+  // Regression: Tydra converts 8-bit textures to float and only records
+  // that on the buffer; reading them as bytes produced a garbage texture.
+  ASSERT_TRUE(importer.Load(scene, kCatPlane).ok());
+  ASSERT_EQ(scene.textureMap.size(), 1u);
+  const Texture& texture = scene.textureMap.begin()->second;
+
+  int width = 0;
+  int height = 0;
+  int channels = 0;
+  stbi_uc* reference = stbi_load(kCatTexture, &width, &height, &channels, 0);
+  ASSERT_NE(reference, nullptr) << kCatTexture;
+  ASSERT_EQ(texture.width, width);
+  ASSERT_EQ(texture.height, height);
+  ASSERT_GE(texture.nrComponents, 3);
+
+  // Compare RGB; the channel counts may differ (e.g. RGB vs RGBA).
+  size_t mismatches = 0;
+  const size_t kPixels = static_cast<size_t>(width) * height;
+  const auto kStride = static_cast<size_t>(texture.nrComponents);
+  for (size_t pixel = 0; pixel < kPixels; ++pixel) {
+    for (size_t channel = 0; channel < 3; ++channel) {
+      const int kExpected = reference[(pixel * channels) + channel];
+      const int kActual = texture.pixels[(pixel * kStride) + channel];
+      mismatches += std::abs(kExpected - kActual) > 2 ? 1 : 0;
+    }
+  }
+  stbi_image_free(reference);
+  EXPECT_EQ(mismatches, 0u);
 }
 
 TEST_F(UsdSceneImporterTest, LoadDoesNotNeedAShaderButUploadDoes) {

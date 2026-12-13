@@ -28,6 +28,28 @@
 
 namespace Mgtt::Rendering {
 
+namespace {
+
+/**
+ * @brief Restores the caller's viewport on scope exit. The render-to-texture
+ * passes below set a 128x128 viewport, which must not leak to the caller.
+ */
+class ScopedViewport {
+ public:
+  ScopedViewport() noexcept { glGetIntegerv(GL_VIEWPORT, saved_); }
+  ~ScopedViewport() { glViewport(saved_[0], saved_[1], saved_[2], saved_[3]); }
+
+  ScopedViewport(const ScopedViewport&) = delete;
+  ScopedViewport& operator=(const ScopedViewport&) = delete;
+  ScopedViewport(ScopedViewport&&) = delete;
+  ScopedViewport& operator=(ScopedViewport&&) = delete;
+
+ private:
+  GLint saved_[4]{};
+};
+
+}  // namespace
+
 Mgtt::Common::Result<void> TextureManager::LoadFromEnvMap(
     Mgtt::Rendering::RenderTexturesContainer& container,
     const std::vector<std::string>& texturePaths) {
@@ -41,6 +63,7 @@ Mgtt::Common::Result<void> TextureManager::LoadFromEnvMap(
 Mgtt::Common::Result<void> TextureManager::LoadFromHdr(
     Mgtt::Rendering::RenderTexturesContainer& container,
     std::string_view texturePath) {
+  const ScopedViewport kRestoreViewport;
   const std::string kPathStr(texturePath);
   Mgtt::Rendering::Texture texture;
   texture.path = kPathStr;
@@ -155,6 +178,7 @@ Mgtt::Common::Result<void> TextureManager::LoadBrdfLut(
     return Mgtt::Common::Result<void>::Ok();
   }
 
+  const ScopedViewport kRestoreViewport;
   glGenTextures(1, &container.brdfLutTextureId);
   glBindTexture(GL_TEXTURE_2D, container.brdfLutTextureId);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, 128, 128, 0, GL_RG, GL_UNSIGNED_BYTE,

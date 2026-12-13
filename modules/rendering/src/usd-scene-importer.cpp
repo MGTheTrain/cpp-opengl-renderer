@@ -96,22 +96,47 @@ Result<std::vector<std::string>> LoadTextures(
     const bool kHasBuffer = InRange(image.buffer_id, renderScene.buffers);
     if (image.decoded && kHasBuffer) {
       // Tydra already decoded the texels (load_texture_assets = true).
-      if (image.texelComponentType != tydra::ComponentType::UInt8) {
-        std::cout << "Skipping non-8-bit texture " << texture.path << '\n';
-        continue;
-      }
-      const auto& buffer = renderScene.buffers[image.buffer_id].data;
-      const size_t kSize = static_cast<size_t>(std::max(image.width, 0)) *
-                           static_cast<size_t>(std::max(image.height, 0)) *
-                           static_cast<size_t>(std::max(image.channels, 0));
-      if (kSize == 0 || image.channels > 4 || buffer.size() < kSize) {
+      // Use the buffer's own component type: when Tydra converts texels
+      // (e.g. 8-bit to float) it updates the buffer, not
+      // image.texelComponentType.
+      const tydra::BufferData& buffer = renderScene.buffers[image.buffer_id];
+      const size_t kTexels = static_cast<size_t>(std::max(image.width, 0)) *
+                             static_cast<size_t>(std::max(image.height, 0)) *
+                             static_cast<size_t>(std::max(image.channels, 0));
+      if (kTexels == 0 || image.channels > 4) {
         return Result<std::vector<std::string>>::Err(
             "Invalid decoded texture data: " + texture.path);
+      }
+
+      if (buffer.componentType == tydra::ComponentType::UInt8) {
+        if (buffer.data.size() < kTexels) {
+          return Result<std::vector<std::string>>::Err(
+              "Truncated texture data: " + texture.path);
+        }
+        texture.pixels.assign(buffer.data.begin(),
+                              buffer.data.begin() + kTexels);
+      } else if (buffer.componentType == tydra::ComponentType::Float) {
+        if (buffer.data.size() < kTexels * sizeof(float)) {
+          return Result<std::vector<std::string>>::Err(
+              "Truncated texture data: " + texture.path);
+        }
+        // Normalised [0, 1] floats to 8-bit texels.
+        texture.pixels.resize(kTexels);
+        for (size_t i = 0; i < kTexels; ++i) {
+          float value = 0.0f;
+          std::memcpy(&value, buffer.data.data() + (i * sizeof(float)),
+                      sizeof(float));
+          texture.pixels[i] = static_cast<unsigned char>(
+              (std::clamp(value, 0.0f, 1.0f) * 255.0f) + 0.5f);
+        }
+      } else {
+        std::cout << "Skipping texture with unsupported texel type "
+                  << texture.path << '\n';
+        continue;
       }
       texture.width = image.width;
       texture.height = image.height;
       texture.nrComponents = image.channels;
-      texture.pixels.assign(buffer.begin(), buffer.begin() + kSize);
     } else if (!resolvedPath.empty()) {
       stbi_uc* decoded = stbi_load(resolvedPath.c_str(), &texture.width,
                                    &texture.height, &texture.nrComponents, 0);
@@ -323,6 +348,9 @@ Result<void> UsdSceneImporter::Load(Scene& scene, std::string_view path) {
   env.mesh_config.triangulate = true;
   env.mesh_config.build_vertex_indices = true;
   env.scene_config.load_texture_assets = true;
+  // Keep 8-bit textures 8-bit instead of letting Tydra convert them to float
+  // (4x the memory, and the renderer uploads 8-bit textures anyway).
+  env.material_config.preserve_texel_bitdepth = true;
   env.set_search_paths({ParentDirectory(kPath)});
 
   if (!converter.ConvertToRenderScene(env, &renderScene)) {
