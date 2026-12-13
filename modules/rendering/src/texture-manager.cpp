@@ -43,10 +43,13 @@ Mgtt::Common::Result<void> TextureManager::LoadFromHdr(
     std::string_view texturePath) {
   const std::string kPathStr(texturePath);
   Mgtt::Rendering::Texture texture;
+  texture.path = kPathStr;
 
-  texture.data = stbi_load(kPathStr.c_str(), &texture.width, &texture.height,
-                           &texture.nrComponents, 0);
-  if (texture.data == nullptr) {
+  // Pixels are only needed for the upload below, so they stay a local stb
+  // buffer and are freed right after glTexImage2D.
+  stbi_uc* pixels = stbi_load(kPathStr.c_str(), &texture.width, &texture.height,
+                              &texture.nrComponents, 0);
+  if (pixels == nullptr) {
     return Mgtt::Common::Result<void>::Err("Failed to load HDR texture: " +
                                            kPathStr);
   }
@@ -54,9 +57,8 @@ Mgtt::Common::Result<void> TextureManager::LoadFromHdr(
   glGenTextures(1, &container.hdrTextureId);
   glBindTexture(GL_TEXTURE_2D, container.hdrTextureId);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, texture.width, texture.height, 0,
-               GL_RGB, GL_UNSIGNED_BYTE, texture.data);
-  stbi_image_free(texture.data);
-  texture.data = nullptr;
+               GL_RGB, GL_UNSIGNED_BYTE, pixels);
+  stbi_image_free(pixels);
 
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -136,7 +138,7 @@ Mgtt::Common::Result<void> TextureManager::LoadFromHdr(
 
   glDeleteTextures(1, &container.hdrTextureId);
   container.hdrTextureId = 0;
-  container.textures.push_back(texture);
+  container.textures.push_back(std::move(texture));
 
   std::cout << "Allocated env map from HDR: " << kPathStr << '\n';
   return Mgtt::Common::Result<void>::Ok();

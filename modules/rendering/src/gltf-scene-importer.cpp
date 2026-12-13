@@ -21,154 +21,226 @@
 // SOFTWARE.
 
 #include <gltf-scene-importer.h>
+#include <tiny_gltf.h>
+#include <utils.h>
 
+#include <cfloat>
+#include <cstdint>
+#include <cstring>
+#include <glm/glm.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <iostream>
+#include <limits>
+#include <memory>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 /**
  * @note Inspired by the Vulkan glTF PBR example:
  * https://github.com/SaschaWillems/Vulkan-glTF-PBR/blob/master/base/VulkanglTFModel.cpp
  */
-Mgtt::Common::Result<void> Mgtt::Rendering::GltfSceneImporter::Load(
-    Mgtt::Rendering::Scene& mgttScene, std::string_view path) {
-  if (mgttScene.shader.GetProgramId() == 0) {
-    return Mgtt::Common::Result<void>::Err("Shader program does not exist");
+namespace Mgtt::Rendering {
+
+namespace {
+
+using Mgtt::Common::Result;
+
+template <typename T>
+bool InRange(int index, const std::vector<T>& items) {
+  return index >= 0 && static_cast<size_t>(index) < items.size();
+}
+
+/**
+ * @brief Bounds-checked view of an accessor's elements.
+ */
+struct AccessorView {
+  const unsigned char* data{nullptr};  // first element
+  size_t stride{0};                    // bytes between elements
+  size_t count{0};
+  int componentType{0};
+
+  // memcpy instead of reinterpret_cast: glTF data need not be aligned for T.
+  template <typename T>
+  [[nodiscard]] T Read(size_t index) const {
+    T value;
+    std::memcpy(&value, data + (index * stride), sizeof(T));
+    return value;
   }
+};
 
-  const std::string kPathStr(path);
-  mgttScene.path = kPathStr;
-
-  auto hasSuffix = [&](std::string_view suffix) {
-    return kPathStr.size() >= suffix.size() &&
-           kPathStr.compare(kPathStr.size() - suffix.size(), suffix.size(),
-                            suffix) == 0;
+Result<AccessorView> GetAccessorView(const tinygltf::Model& model,
+                                     int accessorIndex, int expectedType,
+                                     const std::string& what) {
+  const auto kFail = [&what](const std::string& reason) {
+    return Result<AccessorView>::Err(what + ": " + reason);
   };
-  if (!hasSuffix(".gltf") && !hasSuffix(".GLTF") && !hasSuffix(".glb") &&
-      !hasSuffix(".GLB")) {
-    return Mgtt::Common::Result<void>::Err("Unsupported file suffix: " +
-                                           kPathStr);
+  if (!InRange(accessorIndex, model.accessors)) {
+    return kFail("accessor index out of range");
+  }
+  const tinygltf::Accessor& accessor = model.accessors[accessorIndex];
+  if (accessor.sparse.isSparse) {
+    return kFail("sparse accessors are not supported");
+  }
+  if (accessor.type != expectedType) {
+    return kFail("unexpected accessor type");
+  }
+  if (!InRange(accessor.bufferView, model.bufferViews)) {
+    return kFail("buffer view out of range");
+  }
+  const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+  if (!InRange(view.buffer, model.buffers)) {
+    return kFail("buffer out of range");
+  }
+  const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+
+  const int kComponentSize = tinygltf::GetComponentSizeInBytes(
+      static_cast<uint32_t>(accessor.componentType));
+  const int kComponents =
+      tinygltf::GetNumComponentsInType(static_cast<uint32_t>(accessor.type));
+  if (kComponentSize <= 0 || kComponents <= 0) {
+    return kFail("invalid component type");
+  }
+  const size_t kElementSize =
+      static_cast<size_t>(kComponentSize) * static_cast<size_t>(kComponents);
+  const int kByteStride = accessor.ByteStride(view);
+  if (kByteStride < 0) {
+    return kFail("invalid byte stride");
+  }
+  const size_t kStride =
+      kByteStride == 0 ? kElementSize : static_cast<size_t>(kByteStride);
+  if (kStride < kElementSize) {
+    return kFail("byte stride smaller than element size");
   }
 
-  const bool kBinary = hasSuffix(".glb") || hasSuffix(".GLB");
-
-  std::string err;
-  std::string warn;
-  tinygltf::Model gltfModel;
-  tinygltf::TinyGLTF gltfContext;
-
-  const bool kFileLoaded =
-      kBinary
-          ? gltfContext.LoadBinaryFromFile(&gltfModel, &err, &warn, kPathStr)
-          : gltfContext.LoadASCIIFromFile(&gltfModel, &err, &warn, kPathStr);
-
-  if (!kFileLoaded) {
-    Clear(mgttScene);
-    return Mgtt::Common::Result<void>::Err(
-        "Failed to load glTF file: " + kPathStr +
-        (err.empty() ? "" : " — " + err));
+  // The last element must lie inside both the buffer view and the buffer.
+  if (view.byteOffset + view.byteLength > buffer.data.size()) {
+    return kFail("buffer view exceeds buffer");
   }
-
-  if (auto result = LoadTextures(mgttScene, gltfModel); result.err()) {
-    Clear(mgttScene);
-    return result;
-  }
-  LoadMaterials(mgttScene, gltfModel);
-
-  const tinygltf::Scene& scene =
-      gltfModel
-          .scenes[gltfModel.defaultScene > -1 ? gltfModel.defaultScene : 0];
-
-  // NOLINTNEXTLINE(modernize-loop-convert) — idx used as both array index and
-  for (size_t idx = 0; idx < scene.nodes.size(); ++idx) {
-    const tinygltf::Node& node = gltfModel.nodes[scene.nodes[idx]];
-    if (auto result =
-            LoadNode(nullptr, mgttScene, node,
-                     static_cast<uint32_t>(scene.nodes[idx]), gltfModel);
-        result.err()) {
-      Clear(mgttScene);
-      return result;
+  if (accessor.count > 0) {
+    if (accessor.count > view.byteLength ||
+        accessor.byteOffset + ((accessor.count - 1) * kStride) + kElementSize >
+            view.byteLength) {
+      return kFail("accessor exceeds buffer view");
     }
   }
 
-  for (const auto& node : mgttScene.nodes) {
-    UpdateNodeMeshMatrices(node);
+  AccessorView result;
+  result.data = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+  result.stride = kStride;
+  result.count = accessor.count;
+  result.componentType = accessor.componentType;
+  return Result<AccessorView>::Ok(result);
+}
+
+// Map key of image `index`: the file path for external images, a unique
+// synthetic key for data-URI and glb-embedded images (which have no path).
+std::string ImageKey(const std::string& scenePath, const std::string& folder,
+                     const tinygltf::Image& image, size_t index) {
+  const bool kExternal = !image.uri.empty() && image.uri.rfind("data:", 0) != 0;
+  return kExternal ? folder + image.uri
+                   : scenePath + "#image" + std::to_string(index);
+}
+
+// tinygltf has already decoded every image into image.image. Take the
+// pixels (8-bit per channel; 16-bit images are reduced to 8 bit).
+Result<std::vector<unsigned char>> TakePixels(tinygltf::Image& image) {
+  if (image.image.empty() || image.width <= 0 || image.height <= 0 ||
+      image.component < 1 || image.component > 4) {
+    return Result<std::vector<unsigned char>>::Err(
+        "no decodable image data (missing file or unsupported format)");
   }
-  CalculateSceneDimensions(mgttScene);
-
-  mgttScene.aabb.center = (mgttScene.aabb.min + mgttScene.aabb.max) * 0.5f;
-
-  const glm::vec3 kTmpScale = mgttScene.aabb.max - mgttScene.aabb.min;
-  mgttScene.aabb.scale =
-      (kTmpScale.x <= 0.0f || kTmpScale.y <= 0.0f || kTmpScale.z <= 0.0f)
-          ? 1.0f
-          : glm::max(kTmpScale.x, glm::max(kTmpScale.y, kTmpScale.z));
-
-  std::cout << "Scale equals " << mgttScene.aabb.scale << '\n';
-  return Mgtt::Common::Result<void>::Ok();
-}
-
-void Mgtt::Rendering::GltfSceneImporter::Clear(
-    Mgtt::Rendering::Scene& scene) noexcept {
-  scene.Clear();
-}
-
-std::string Mgtt::Rendering::GltfSceneImporter::ExtractFolderPath(
-    std::string_view path) const {
-  const std::string kPathStr(path);
-  const size_t kSep = kPathStr.find_last_of("\\/");
-  return kSep != std::string::npos ? kPathStr.substr(0, kSep + 1) : "";
-}
-
-void Mgtt::Rendering::GltfSceneImporter::FreeTextureData(
-    Mgtt::Rendering::Texture& texture) {
-  if (texture.data != nullptr) {
-    stbi_image_free(texture.data);
-    texture.data = nullptr;
+  const size_t kTexels = static_cast<size_t>(image.width) *
+                         static_cast<size_t>(image.height) *
+                         static_cast<size_t>(image.component);
+  if (image.bits == 8) {
+    if (image.image.size() < kTexels) {
+      return Result<std::vector<unsigned char>>::Err("truncated image data");
+    }
+    return Result<std::vector<unsigned char>>::Ok(std::move(image.image));
   }
+  if (image.bits == 16) {
+    if (image.image.size() < kTexels * 2) {
+      return Result<std::vector<unsigned char>>::Err("truncated image data");
+    }
+    std::vector<unsigned char> pixels(kTexels);
+    for (size_t i = 0; i < kTexels; ++i) {
+      uint16_t value = 0;
+      std::memcpy(&value, &image.image[i * 2], sizeof(value));
+      pixels[i] = static_cast<unsigned char>(value >> 8);
+    }
+    return Result<std::vector<unsigned char>>::Ok(std::move(pixels));
+  }
+  return Result<std::vector<unsigned char>>::Err("unsupported bit depth " +
+                                                 std::to_string(image.bits));
 }
 
-Mgtt::Common::Result<void> Mgtt::Rendering::GltfSceneImporter::LoadTextures(
-    Mgtt::Rendering::Scene& scene, tinygltf::Model& gltfModel) {
-  const auto kFolderPath = ExtractFolderPath(scene.path);
+// Fills scene.textureMap; returns the map key of every image, by index.
+Result<std::vector<std::string>> LoadTextures(Scene& scene,
+                                              tinygltf::Model& model) {
+  const std::string kFolder = ParentDirectory(scene.path);
+  std::vector<std::string> keys(model.images.size());
 
-  for (tinygltf::Texture& tex : gltfModel.textures) {
-    tinygltf::Image& image = gltfModel.images[tex.source];
+  for (size_t index = 0; index < model.images.size(); ++index) {
+    tinygltf::Image& image = model.images[index];
+    keys[index] = ImageKey(scene.path, kFolder, image, index);
 
-    Mgtt::Rendering::Texture texture;
+    auto pixels = TakePixels(image);
+    if (pixels.err()) {
+      return Result<std::vector<std::string>>::Err(
+          "Failed to load texture " + keys[index] + ": " + pixels.error());
+    }
+
+    Texture texture;
     texture.name = image.name;
-    texture.path = kFolderPath + image.uri;
+    texture.path = keys[index];
     texture.width = image.width;
     texture.height = image.height;
     texture.nrComponents = image.component;
-    texture.data = stbi_load(texture.path.c_str(), &texture.width,
-                             &texture.height, &texture.nrComponents, 0);
-
-    if (texture.data == nullptr) {
-      return Mgtt::Common::Result<void>::Err("Failed to load texture: " +
-                                             texture.path);
-    }
-
-    // GPU upload is deferred to SceneUploader::Upload()
-    scene.textureMap[image.uri] = std::move(texture);
+    texture.pixels = std::move(pixels).value();
+    scene.textureMap.insert_or_assign(keys[index], std::move(texture));
   }
 
   std::cout << "All textures loaded to RAM for scene " << scene.path << '\n';
-  return Mgtt::Common::Result<void>::Ok();
+  return Result<std::vector<std::string>>::Ok(std::move(keys));
 }
 
-void Mgtt::Rendering::GltfSceneImporter::LoadMaterials(
-    Mgtt::Rendering::Scene& scene, tinygltf::Model& gltfModel) {
-  auto lookupTex = [&](int texIndex) -> Mgtt::Rendering::Texture {
-    if (texIndex < 0) {
+glm::vec4 ToVec4(const std::vector<double>& values, const glm::vec4& fallback) {
+  return values.size() == 4
+             ? glm::vec4(
+                   static_cast<float>(values[0]), static_cast<float>(values[1]),
+                   static_cast<float>(values[2]), static_cast<float>(values[3]))
+             : fallback;
+}
+
+glm::vec3 ToVec3(const std::vector<double>& values, const glm::vec3& fallback) {
+  return values.size() == 3 ? glm::vec3(static_cast<float>(values[0]),
+                                        static_cast<float>(values[1]),
+                                        static_cast<float>(values[2]))
+                            : fallback;
+}
+
+void LoadMaterials(Scene& scene, const tinygltf::Model& model,
+                   const std::vector<std::string>& imageKeys) {
+  // Non-owning reference to the texture behind glTF texture `textureIndex`,
+  // or an empty texture if there is none (e.g. no decodable source image).
+  const auto kLookupTexture = [&](int textureIndex) -> Texture {
+    if (!InRange(textureIndex, model.textures)) {
       return Texture{};
     }
-    const auto& uri = gltfModel.images[gltfModel.textures[texIndex].source].uri;
-    auto iter = scene.textureMap.find(uri);
-    return iter != scene.textureMap.end() ? iter->second : Texture{};
+    const int kSource = model.textures[textureIndex].source;
+    if (!InRange(kSource, imageKeys)) {
+      return Texture{};
+    }
+    const auto kIter = scene.textureMap.find(imageKeys[kSource]);
+    return kIter != scene.textureMap.end() ? kIter->second.Reference()
+                                           : Texture{};
   };
 
-  for (const tinygltf::Material& material : gltfModel.materials) {
-    Mgtt::Rendering::PbrMaterial pbr;
+  for (const tinygltf::Material& material : model.materials) {
+    PbrMaterial pbr;
+    pbr.name = material.name;
     pbr.alphaCutoff = static_cast<float>(material.alphaCutoff);
     pbr.doubleSided = material.doubleSided;
 
@@ -183,21 +255,20 @@ void Mgtt::Rendering::GltfSceneImporter::LoadMaterials(
     }
 
     const auto& pbrmr = material.pbrMetallicRoughness;
-
     pbr.baseColorTexture =
-        BaseColorTexture(lookupTex(pbrmr.baseColorTexture.index),
-                         glm::make_vec4(pbrmr.baseColorFactor.data()));
+        BaseColorTexture(kLookupTexture(pbrmr.baseColorTexture.index),
+                         ToVec4(pbrmr.baseColorFactor, glm::vec4(1.0f)));
     pbr.normalTexture =
-        NormalTexture(lookupTex(material.normalTexture.index),
+        NormalTexture(kLookupTexture(material.normalTexture.index),
                       static_cast<float>(material.normalTexture.scale));
     pbr.occlusionTexture = OcclusionTexture(
-        lookupTex(material.occlusionTexture.index),
+        kLookupTexture(material.occlusionTexture.index),
         static_cast<float>(material.occlusionTexture.strength));
     pbr.emissiveTexture =
-        EmissiveTexture(lookupTex(material.emissiveTexture.index),
-                        glm::make_vec3(material.emissiveFactor.data()));
+        EmissiveTexture(kLookupTexture(material.emissiveTexture.index),
+                        ToVec3(material.emissiveFactor, glm::vec3(0.0f)));
     pbr.metallicRoughnessTexture = MetallicRoughnessTexture(
-        lookupTex(pbrmr.metallicRoughnessTexture.index),
+        kLookupTexture(pbrmr.metallicRoughnessTexture.index),
         static_cast<float>(pbrmr.metallicFactor),
         static_cast<float>(pbrmr.roughnessFactor));
 
@@ -206,216 +277,313 @@ void Mgtt::Rendering::GltfSceneImporter::LoadMaterials(
   std::cout << "Materials allocated from scene " << scene.path << '\n';
 }
 
-Mgtt::Common::Result<void> Mgtt::Rendering::GltfSceneImporter::LoadNode(
-    const std::shared_ptr<Mgtt::Rendering::Node>& parent,
-    Mgtt::Rendering::Scene& scene, const tinygltf::Node& node,
-    uint32_t nodeIndex, const tinygltf::Model& model) {
-  auto newNode = std::make_shared<Mgtt::Rendering::Node>();
-  newNode->index = nodeIndex;
-  newNode->parent = parent;
-  newNode->name = node.name;
-  newNode->pos = node.translation.size() == 3
-                     ? glm::vec3(glm::make_vec3(node.translation.data()))
-                     : glm::vec3(0.0f);
-  newNode->rot = node.rotation.size() == 4
-                     ? glm::quat(glm::make_quat(node.rotation.data()))
-                     : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-  newNode->scale = node.scale.size() == 3
-                       ? glm::vec3(glm::make_vec3(node.scale.data()))
-                       : glm::vec3(1.0f);
-  if (node.matrix.size() == 16) {
-    newNode->matrix = glm::make_mat4x4(node.matrix.data());
+// Optional per-vertex float attribute; must match the vertex count if present.
+Result<std::optional<AccessorView>> GetOptionalAttribute(
+    const tinygltf::Model& model, const tinygltf::Primitive& primitive,
+    const std::string& name, int type, size_t vertexCount) {
+  const auto kIter = primitive.attributes.find(name);
+  if (kIter == primitive.attributes.end()) {
+    return Result<std::optional<AccessorView>>::Ok(std::nullopt);
+  }
+  auto view = GetAccessorView(model, kIter->second, type, name);
+  if (view.err()) {
+    return Result<std::optional<AccessorView>>::Err(view.error());
+  }
+  if (view.value().componentType != TINYGLTF_COMPONENT_TYPE_FLOAT) {
+    return Result<std::optional<AccessorView>>::Err(
+        name + ": only float attributes are supported");
+  }
+  if (view.value().count != vertexCount) {
+    return Result<std::optional<AccessorView>>::Err(
+        name + ": count differs from POSITION count");
+  }
+  return Result<std::optional<AccessorView>>::Ok(view.value());
+}
+
+// Appends one triangle primitive to `mesh`. Returns false if the primitive
+// was skipped (unsupported mode or empty).
+Result<bool> AppendPrimitive(Mesh& mesh, const tinygltf::Primitive& primitive,
+                             const tinygltf::Model& model, const Scene& scene,
+                             const std::string& nodeName) {
+  constexpr int kDefaultMode = -1;  // tinygltf: mode not given => triangles
+  if (primitive.mode != kDefaultMode &&
+      primitive.mode != TINYGLTF_MODE_TRIANGLES) {
+    std::cout << "Skipping non-triangle primitive (mode " << primitive.mode
+              << ") in node " << nodeName << '\n';
+    return Result<bool>::Ok(false);
   }
 
-  for (int childIdx : node.children) {
-    if (auto result = LoadNode(newNode, scene, model.nodes[childIdx],
-                               static_cast<uint32_t>(childIdx), model);
-        result.err()) {
+  const auto kPosIter = primitive.attributes.find("POSITION");
+  if (kPosIter == primitive.attributes.end()) {
+    return Result<bool>::Err("Primitive in node " + nodeName +
+                             " has no POSITION attribute");
+  }
+  auto positions =
+      GetAccessorView(model, kPosIter->second, TINYGLTF_TYPE_VEC3, "POSITION");
+  if (positions.err()) {
+    return Result<bool>::Err(positions.error());
+  }
+  if (positions.value().componentType != TINYGLTF_COMPONENT_TYPE_FLOAT) {
+    return Result<bool>::Err(
+        "POSITION: only float positions are supported (quantized mesh?)");
+  }
+  const size_t kVertexCount = positions.value().count;
+  if (kVertexCount == 0) {
+    return Result<bool>::Ok(false);
+  }
+
+  auto normals = GetOptionalAttribute(model, primitive, "NORMAL",
+                                      TINYGLTF_TYPE_VEC3, kVertexCount);
+  if (normals.err()) {
+    return Result<bool>::Err(normals.error());
+  }
+  auto texcoords = GetOptionalAttribute(model, primitive, "TEXCOORD_0",
+                                        TINYGLTF_TYPE_VEC2, kVertexCount);
+  if (texcoords.err()) {
+    return Result<bool>::Err(texcoords.error());
+  }
+
+  const size_t kVertexStart = mesh.vertexPositionAttribs.size();
+  if (kVertexStart + kVertexCount > std::numeric_limits<uint32_t>::max()) {
+    return Result<bool>::Err("Mesh in node " + nodeName +
+                             " exceeds 2^32 vertices");
+  }
+
+  MeshPrimitive prim;
+  prim.name = nodeName;
+  prim.firstIndex = static_cast<uint32_t>(mesh.indices.size());
+  prim.vertexCount = static_cast<uint32_t>(kVertexCount);
+  prim.aabb.min = glm::vec3(FLT_MAX);
+  prim.aabb.max = glm::vec3(-FLT_MAX);
+
+  for (size_t vtx = 0; vtx < kVertexCount; ++vtx) {
+    const auto kPosition = positions.value().Read<glm::vec3>(vtx);
+    mesh.vertexPositionAttribs.push_back(kPosition);
+    prim.aabb.min = glm::min(prim.aabb.min, kPosition);
+    prim.aabb.max = glm::max(prim.aabb.max, kPosition);
+
+    glm::vec3 normal(0.0f);
+    if (normals.value().has_value()) {
+      normal = normals.value()->Read<glm::vec3>(vtx);
+      const float kLength = glm::length(normal);
+      normal = kLength > 0.0f ? normal / kLength : glm::vec3(0.0f);
+    }
+    mesh.vertexNormalAttribs.push_back(normal);
+
+    mesh.vertexTextureAttribs.push_back(
+        texcoords.value().has_value() ? texcoords.value()->Read<glm::vec2>(vtx)
+                                      : glm::vec2(0.0f));
+  }
+
+  const auto kBase = static_cast<uint32_t>(kVertexStart);
+  if (primitive.indices >= 0) {
+    auto indices = GetAccessorView(model, primitive.indices,
+                                   TINYGLTF_TYPE_SCALAR, "indices");
+    if (indices.err()) {
+      return Result<bool>::Err(indices.error());
+    }
+    const AccessorView& kIndices = indices.value();
+    for (size_t i = 0; i < kIndices.count; ++i) {
+      uint32_t index = 0;
+      switch (kIndices.componentType) {
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+          index = kIndices.Read<uint8_t>(i);
+          break;
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+          index = kIndices.Read<uint16_t>(i);
+          break;
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+          index = kIndices.Read<uint32_t>(i);
+          break;
+        default:
+          return Result<bool>::Err(
+              "Unsupported index component type in primitive");
+      }
+      if (index >= kVertexCount) {
+        return Result<bool>::Err("Index out of range in node " + nodeName);
+      }
+      mesh.indices.push_back(index + kBase);
+    }
+  } else {
+    // Non-indexed primitive: generate indices so every primitive draws the
+    // same way (MeshPrimitive has no first-vertex field for glDrawArrays).
+    for (size_t i = 0; i < kVertexCount; ++i) {
+      mesh.indices.push_back(kBase + static_cast<uint32_t>(i));
+    }
+  }
+  prim.indexCount =
+      static_cast<uint32_t>(mesh.indices.size()) - prim.firstIndex;
+  prim.hasIndices = true;
+
+  if (primitive.material >= 0) {
+    if (!InRange(primitive.material, scene.materials)) {
+      return Result<bool>::Err("Material index out of range in node " +
+                               nodeName);
+    }
+    // Copy: several primitives may share one material.
+    prim.pbrMaterial = scene.materials[primitive.material];
+  }
+
+  mesh.meshPrimitives.push_back(std::move(prim));
+  return Result<bool>::Ok(true);
+}
+
+/**
+ * @brief Builds the node tree of one glTF scene.
+ */
+class NodeLoader {
+ public:
+  NodeLoader(Scene& scene, const tinygltf::Model& model)
+      : scene_(scene), model_(model), visited_(model.nodes.size(), false) {}
+
+  Result<void> Load(const std::shared_ptr<Node>& parent, int nodeIndex) {
+    if (!InRange(nodeIndex, model_.nodes)) {
+      return Result<void>::Err("Node index out of range: " +
+                               std::to_string(nodeIndex));
+    }
+    // glTF requires a strict tree; this also stops cycles.
+    if (visited_[nodeIndex]) {
+      return Result<void>::Err("Node graph is not a tree (node " +
+                               std::to_string(nodeIndex) +
+                               " has several parents or is in a cycle)");
+    }
+    visited_[nodeIndex] = true;
+
+    const tinygltf::Node& node = model_.nodes[nodeIndex];
+    auto newNode = std::make_shared<Node>();
+    newNode->index = static_cast<uint32_t>(nodeIndex);
+    newNode->parent = parent;
+    newNode->name = node.name;
+    if (node.translation.size() == 3) {
+      newNode->pos = glm::vec3(glm::make_vec3(node.translation.data()));
+    }
+    if (node.rotation.size() == 4) {
+      newNode->rot = glm::quat(glm::make_quat(node.rotation.data()));
+    }
+    if (node.scale.size() == 3) {
+      newNode->scale = glm::vec3(glm::make_vec3(node.scale.data()));
+    }
+    if (node.matrix.size() == 16) {
+      newNode->matrix = glm::make_mat4x4(node.matrix.data());
+    }
+
+    for (const int kChild : node.children) {
+      if (auto result = Load(newNode, kChild); result.err()) {
+        return result;
+      }
+    }
+
+    if (node.mesh >= 0) {
+      if (!InRange(node.mesh, model_.meshes)) {
+        return Result<void>::Err("Mesh index out of range in node " +
+                                 node.name);
+      }
+      auto mesh = std::make_shared<Mesh>();
+      mesh->name = model_.meshes[node.mesh].name;
+      for (const auto& primitive : model_.meshes[node.mesh].primitives) {
+        auto appended =
+            AppendPrimitive(*mesh, primitive, model_, scene_, node.name);
+        if (appended.err()) {
+          return Result<void>::Err(appended.error());
+        }
+      }
+      // Only attach meshes that have drawable primitives (no empty bounds).
+      if (!mesh->meshPrimitives.empty()) {
+        for (const auto& prim : mesh->meshPrimitives) {
+          mesh->aabb.min = glm::min(mesh->aabb.min, prim.aabb.min);
+          mesh->aabb.max = glm::max(mesh->aabb.max, prim.aabb.max);
+        }
+        newNode->mesh = std::move(mesh);
+      }
+    }
+
+    if (parent != nullptr) {
+      parent->children.push_back(std::move(newNode));
+    } else {
+      std::cout << "Allocated node " << newNode->name << " with index "
+                << nodeIndex << '\n';
+      scene_.nodes.push_back(std::move(newNode));
+    }
+    return Result<void>::Ok();
+  }
+
+ private:
+  Scene& scene_;
+  const tinygltf::Model& model_;
+  std::vector<bool> visited_;
+};
+
+// Transform each mesh's bounds to world space and grow the scene bounds.
+void AccumulateBounds(AABB& sceneBounds, const Node& node) {
+  if (node.mesh != nullptr) {
+    node.mesh->aabb.CalculateBoundingBox(node.GetGlobalMatrix());
+    sceneBounds.min = glm::min(sceneBounds.min, node.mesh->aabb.min);
+    sceneBounds.max = glm::max(sceneBounds.max, node.mesh->aabb.max);
+  }
+  for (const auto& child : node.children) {
+    AccumulateBounds(sceneBounds, *child);
+  }
+}
+
+}  // namespace
+
+Result<void> GltfSceneImporter::Load(Scene& scene, std::string_view path) {
+  const std::string kPath(path);
+  if (!HasExtension(kPath, {".gltf", ".glb"})) {
+    return Result<void>::Err("Unsupported file suffix: " + kPath);
+  }
+
+  std::string err;
+  std::string warn;
+  tinygltf::Model model;
+  tinygltf::TinyGLTF gltfContext;
+  const bool kLoaded =
+      HasExtension(kPath, {".glb"})
+          ? gltfContext.LoadBinaryFromFile(&model, &err, &warn, kPath)
+          : gltfContext.LoadASCIIFromFile(&model, &err, &warn, kPath);
+  if (!warn.empty()) {
+    std::cout << "glTF load warning: " << warn << '\n';
+  }
+  if (!kLoaded) {
+    return Result<void>::Err("Failed to load glTF file: " + kPath +
+                             (err.empty() ? "" : " — " + err));
+  }
+  if (model.scenes.empty()) {
+    return Result<void>::Err("glTF file contains no scene: " + kPath);
+  }
+
+  // Build into a fresh scene; `scene` is only touched once everything worked.
+  Scene loaded;
+  loaded.path = kPath;
+
+  auto imageKeys = LoadTextures(loaded, model);
+  if (imageKeys.err()) {
+    return Result<void>::Err(imageKeys.error());
+  }
+  LoadMaterials(loaded, model, imageKeys.value());
+
+  const int kSceneIndex =
+      InRange(model.defaultScene, model.scenes) ? model.defaultScene : 0;
+  NodeLoader nodeLoader(loaded, model);
+  for (const int kRoot : model.scenes[kSceneIndex].nodes) {
+    if (auto result = nodeLoader.Load(nullptr, kRoot); result.err()) {
       return result;
     }
   }
 
-  if (node.mesh > -1) {
-    const tinygltf::Mesh& gltfMesh = model.meshes[node.mesh];
-    auto newMesh = std::make_shared<Mgtt::Rendering::Mesh>();
-
-    for (const tinygltf::Primitive& primitive : gltfMesh.primitives) {
-      const uint32_t kIndexStart =
-          static_cast<uint32_t>(newMesh->indices.size());
-      const uint32_t kVertexStart =
-          static_cast<uint32_t>(newMesh->vertexPositionAttribs.size());
-      uint32_t indexCount = 0;
-      uint32_t vertexCount = 0;
-
-      glm::vec3 posMin(FLT_MAX);
-      glm::vec3 posMax(-FLT_MAX);
-
-      const auto& posAccessor =
-          model.accessors[primitive.attributes.at("POSITION")];
-      const auto& posView = model.bufferViews[posAccessor.bufferView];
-      const auto* bufferPos = reinterpret_cast<const float*>(
-          model.buffers[posView.buffer].data.data() + posAccessor.byteOffset +
-          posView.byteOffset);
-      const int32_t kPosByteStride =
-          (posAccessor.ByteStride(posView) != 0)
-              ? posAccessor.ByteStride(posView) /
-                    static_cast<int32_t>(sizeof(float))
-              : tinygltf::GetNumComponentsInType(TINYGLTF_TYPE_VEC3);
-      posMin = glm::make_vec3(posAccessor.minValues.data());
-      posMax = glm::make_vec3(posAccessor.maxValues.data());
-      vertexCount = static_cast<uint32_t>(posAccessor.count);
-
-      const float* bufferNormals = nullptr;
-      int32_t normByteStride = 0;
-      if (auto iter = primitive.attributes.find("NORMAL");
-          iter != primitive.attributes.end()) {
-        const auto& acc = model.accessors[iter->second];
-        const auto& view = model.bufferViews[acc.bufferView];
-        bufferNormals = reinterpret_cast<const float*>(
-            model.buffers[view.buffer].data.data() + acc.byteOffset +
-            view.byteOffset);
-        normByteStride =
-            (acc.ByteStride(view) != 0)
-                ? acc.ByteStride(view) / static_cast<int32_t>(sizeof(float))
-                : tinygltf::GetNumComponentsInType(TINYGLTF_TYPE_VEC3);
-      }
-
-      const float* bufferUV = nullptr;
-      int32_t uvByteStride = 0;
-      if (auto iter = primitive.attributes.find("TEXCOORD_0");
-          iter != primitive.attributes.end()) {
-        const auto& acc = model.accessors[iter->second];
-        const auto& view = model.bufferViews[acc.bufferView];
-        bufferUV = reinterpret_cast<const float*>(
-            model.buffers[view.buffer].data.data() + acc.byteOffset +
-            view.byteOffset);
-        uvByteStride =
-            (acc.ByteStride(view) != 0)
-                ? acc.ByteStride(view) / static_cast<int32_t>(sizeof(float))
-                : tinygltf::GetNumComponentsInType(TINYGLTF_TYPE_VEC2);
-      }
-
-      for (size_t vtx = 0; vtx < posAccessor.count; ++vtx) {
-        newMesh->vertexPositionAttribs.push_back(
-            glm::make_vec3(&bufferPos[vtx * kPosByteStride]));
-        newMesh->vertexNormalAttribs.push_back(
-            (bufferNormals != nullptr)
-                ? glm::normalize(
-                      glm::make_vec3(&bufferNormals[vtx * normByteStride]))
-                : glm::vec3(0.0f));
-        newMesh->vertexTextureAttribs.push_back(
-            (bufferUV != nullptr)
-                ? glm::make_vec2(&bufferUV[vtx * uvByteStride])
-                : glm::vec2(0.0f));
-      }
-
-      const bool kHasIndices = primitive.indices > -1;
-      if (kHasIndices) {
-        const auto& acc = model.accessors[primitive.indices];
-        const auto& bufView = model.bufferViews[acc.bufferView];
-        indexCount = static_cast<uint32_t>(acc.count);
-        const void* dataPtr = model.buffers[bufView.buffer].data.data() +
-                              acc.byteOffset + bufView.byteOffset;
-
-        switch (static_cast<GLTFParameterType>(acc.componentType)) {
-          case GLTFParameterType::UNSIGNED_INT: {
-            const auto* buf = static_cast<const uint32_t*>(dataPtr);
-            for (size_t idx = 0; idx < acc.count; ++idx) {
-              newMesh->indices.push_back(buf[idx] + kVertexStart);
-            }
-            break;
-          }
-          case GLTFParameterType::UNSIGNED_SHORT: {
-            const auto* buf = static_cast<const uint16_t*>(dataPtr);
-            for (size_t idx = 0; idx < acc.count; ++idx) {
-              newMesh->indices.push_back(buf[idx] + kVertexStart);
-            }
-            break;
-          }
-          case GLTFParameterType::UNSIGNED_BYTE: {
-            const auto* buf = static_cast<const uint8_t*>(dataPtr);
-            for (size_t idx = 0; idx < acc.count; ++idx) {
-              newMesh->indices.push_back(buf[idx] + kVertexStart);
-            }
-            break;
-          }
-          default:
-            return Mgtt::Common::Result<void>::Err(
-                "Unsupported index component type in primitive");
-        }
-      }
-
-      Mgtt::Rendering::MeshPrimitive prim;
-      prim.firstIndex = kIndexStart;
-      prim.indexCount = indexCount;
-      prim.vertexCount = vertexCount;
-      prim.hasIndices = kHasIndices;
-      prim.name = node.name;
-      prim.aabb.min = posMin;
-      prim.aabb.max = posMax;
-      if (primitive.material > -1) {
-        prim.pbrMaterial = std::move(scene.materials[primitive.material]);
-      }
-      newMesh->meshPrimitives.push_back(std::move(prim));
-    }
-
-    for (const auto& meshPrim : newMesh->meshPrimitives) {
-      newMesh->aabb.min = glm::min(newMesh->aabb.min, meshPrim.aabb.min);
-      newMesh->aabb.max = glm::max(newMesh->aabb.max, meshPrim.aabb.max);
-    }
-
-    // GPU upload deferred to SceneUploader::Upload()
-    newNode->mesh = std::move(newMesh);
+  for (const auto& root : loaded.nodes) {
+    root->InitialTransform();  // recurses into children
   }
-
-  if (parent != nullptr) {
-    parent->children.push_back(std::move(newNode));
-  } else {
-    std::cout << "Allocated node " << newNode->name << " with index "
-              << nodeIndex << '\n';
-    scene.nodes.push_back(std::move(newNode));
+  for (const auto& root : loaded.nodes) {
+    AccumulateBounds(loaded.aabb, *root);
   }
-  return Mgtt::Common::Result<void>::Ok();
+  UpdateCenterAndScale(loaded.aabb);
+
+  std::cout << "Scale equals " << loaded.aabb.scale << '\n';
+  ReplaceSceneContent(scene, std::move(loaded));
+  return Result<void>::Ok();
 }
 
-void Mgtt::Rendering::GltfSceneImporter::UpdateNodeMeshMatrices(
-    const std::shared_ptr<Mgtt::Rendering::Node>& node) {
-  if (node->mesh != nullptr) {
-    node->InitialTransform();
-  }
-  for (const auto& child : node->children) {
-    UpdateNodeMeshMatrices(child);
-  }
-}
+void GltfSceneImporter::Clear(Scene& scene) noexcept { scene.Clear(); }
 
-void Mgtt::Rendering::GltfSceneImporter::CalculateSceneDimensions(
-    Mgtt::Rendering::Scene& scene) {
-  for (const auto& node : scene.nodes) {
-    CalculateSceneNodesAABBs(node);
-  }
-  for (const auto& node : scene.nodes) {
-    CalculateSceneAABB(scene, node);
-  }
-}
-
-void Mgtt::Rendering::GltfSceneImporter::CalculateSceneAABB(
-    Mgtt::Rendering::Scene& scene,
-    const std::shared_ptr<Mgtt::Rendering::Node>& node) {
-  if (node->mesh != nullptr) {
-    scene.aabb.min = glm::min(scene.aabb.min, node->mesh->aabb.min);
-    scene.aabb.max = glm::max(scene.aabb.max, node->mesh->aabb.max);
-  }
-  for (const auto& child : node->children) {
-    CalculateSceneAABB(scene, child);
-  }
-}
-
-void Mgtt::Rendering::GltfSceneImporter::CalculateSceneNodesAABBs(
-    const std::shared_ptr<Mgtt::Rendering::Node>& node) {
-  if (node->mesh != nullptr) {
-    node->mesh->aabb.CalculateBoundingBox(node->GetGlobalMatrix());
-  }
-  for (const auto& child : node->children) {
-    CalculateSceneNodesAABBs(child);
-  }
-}
+}  // namespace Mgtt::Rendering

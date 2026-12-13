@@ -28,6 +28,17 @@
 
 namespace Mgtt::Rendering {
 
+Texture Texture::Reference() const {
+  Texture reference;
+  reference.name = name;
+  reference.path = path;
+  reference.width = width;
+  reference.height = height;
+  reference.nrComponents = nrComponents;
+  reference.id = id;
+  return reference;
+}
+
 void Texture::Clear() {
   if (id > 0) {
     glDeleteTextures(1, &id);

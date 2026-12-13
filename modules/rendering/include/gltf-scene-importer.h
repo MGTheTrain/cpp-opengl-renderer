@@ -23,13 +23,10 @@
 #pragma once
 
 #include <iscene-importer.h>
-#include <stb_image.h>
-#include <tiny_gltf.h>
+#include <result.h>
+#include <scene.h>
 
-#include <memory>
-#include <string>
 #include <string_view>
-#include <vector>
 
 namespace Mgtt::Rendering {
 
@@ -49,61 +46,25 @@ enum class GLTFParameterType {
 /**
  * @brief CPU-side parser for glTF / glb scenes.
  *
- * Populates a Scene with geometry, materials, and texture pixel data on the
- * CPU. Does not touch the GPU. Call SceneUploader::Upload() afterwards to
- * transfer the parsed data to GL.
+ * Supports external, data-URI and glb-embedded images (8- or 16-bit),
+ * triangle primitives with float positions, normals and texcoords, and
+ * 8/16/32-bit indices. Non-triangle primitives are skipped; non-indexed
+ * primitives get generated indices. Makes no GL calls: call
+ * SceneUploader::Upload() afterwards.
  */
-class GltfSceneImporter : public ISceneImporter {
+class GltfSceneImporter final : public ISceneImporter {
  public:
-  GltfSceneImporter() = default;
-  ~GltfSceneImporter() noexcept = default;
-
-  GltfSceneImporter(const GltfSceneImporter&) = delete;
-  GltfSceneImporter& operator=(const GltfSceneImporter&) = delete;
-  GltfSceneImporter(GltfSceneImporter&&) noexcept = default;
-  GltfSceneImporter& operator=(GltfSceneImporter&&) noexcept = default;
-
   /**
-   * @brief Parse a glTF or glb file into CPU-side scene data.
+   * @brief Parse a .gltf or .glb file (extension matched case-insensitively).
    *
-   * Textures are loaded into RAM (stbi data pointers). Meshes are
-   * populated with vertex and index data. No GL calls are made.
-   *
-   * @param scene Reference to the scene to populate.
-   * @param path  Path to the .gltf or .glb file.
-   * @return Ok on success, Err with a descriptive message on failure.
+   * @return Err for unsupported or malformed files, e.g. missing images,
+   *         out-of-range indices or accessors, sparse or quantized
+   *         attributes, or a node graph that is not a tree.
    */
   [[nodiscard]] Mgtt::Common::Result<void> Load(Mgtt::Rendering::Scene& scene,
                                                 std::string_view path) override;
 
-  /**
-   * @brief Release all CPU and GPU resources held by the scene.
-   *
-   * @param scene Scene to clear.
-   */
   void Clear(Mgtt::Rendering::Scene& scene) noexcept override;
-
- private:
-  [[nodiscard]] std::string ExtractFolderPath(std::string_view path) const;
-
-  [[nodiscard]] Mgtt::Common::Result<void> LoadTextures(
-      Mgtt::Rendering::Scene& scene, tinygltf::Model& gltfModel);
-
-  void LoadMaterials(Mgtt::Rendering::Scene& scene, tinygltf::Model& gltfModel);
-
-  [[nodiscard]] Mgtt::Common::Result<void> LoadNode(
-      const std::shared_ptr<Mgtt::Rendering::Node>& parent,
-      Mgtt::Rendering::Scene& scene, const tinygltf::Node& node,
-      uint32_t nodeIndex, const tinygltf::Model& model);
-
-  void FreeTextureData(Mgtt::Rendering::Texture& texture);
-  void UpdateNodeMeshMatrices(
-      const std::shared_ptr<Mgtt::Rendering::Node>& node);
-  void CalculateSceneDimensions(Mgtt::Rendering::Scene& scene);
-  void CalculateSceneAABB(Mgtt::Rendering::Scene& scene,
-                          const std::shared_ptr<Mgtt::Rendering::Node>& node);
-  void CalculateSceneNodesAABBs(
-      const std::shared_ptr<Mgtt::Rendering::Node>& node);
 };
 
 }  // namespace Mgtt::Rendering

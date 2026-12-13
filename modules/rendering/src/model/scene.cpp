@@ -71,6 +71,11 @@ void Scene::Clear() {
     linearNode->Clear();
   }
 
+  // The texture map is the single owner of the GL textures; materials only
+  // hold references, so each texture is deleted exactly once here.
+  for (auto& [key, texture] : textureMap) {
+    texture.Clear();
+  }
   textureMap.clear();
 
   nodes.clear();

@@ -21,170 +21,240 @@
 // SOFTWARE.
 
 #include <scene-uploader.h>
+
+#ifdef __EMSCRIPTEN__
+#include <GLES3/gl3.h>
+#else
+#include <GL/glew.h>
+#endif
+
 #include <utils.h>
 
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace Mgtt::Rendering {
 
-Mgtt::Common::Result<void> SceneUploader::Upload(
-    Mgtt::Rendering::Scene& scene) {
-  // Upload textures to GPU and record their GL ids in the textureMap
-  for (auto& [uri, texture] : scene.textureMap) {
-    UploadTexture(texture);
+namespace {
+
+using Mgtt::Common::Result;
+using TextureMap = std::map<std::string, Mgtt::Rendering::Texture>;
+
+Result<void> UploadTexture(Texture& texture) {
+  if (texture.pixels.empty()) {
+    return Result<void>::Ok();  // nothing to upload, or already uploaded
   }
 
-  // Patch material texture ids from the map back into each primitive's
-  // PbrMaterial. LoadMaterials copies textures by value, so the id written
-  // into the map during upload is not reflected in the material copies.
-  for (auto& node : scene.nodes) {
-    PatchMaterialIds(node, scene.textureMap);
-  }
-
-  // Upload meshes
-  for (auto& node : scene.nodes) {
-    if (auto r = UploadNode(node, scene.shader.GetProgramId()); r.err()) {
-      return r;
-    }
-  }
-
-  std::cout << "Scene uploaded to GPU: " << scene.path << '\n';
-  return Mgtt::Common::Result<void>::Ok();
-}
-
-void SceneUploader::UploadTexture(Mgtt::Rendering::Texture& texture) {
-  if (texture.data == nullptr) {
-    return;
-  }
-
-  GLenum format = GL_RGBA;
+  // Sized internal formats: valid on desktop GL 3.3 and on GLES3/WebGL2,
+  // which rejects the unsized GL_RED / GL_RG.
+  GLint internalFormat = 0;
+  GLenum format = 0;
   switch (texture.nrComponents) {
     case 1:
+      internalFormat = GL_R8;
       format = GL_RED;
       break;
     case 2:
+      internalFormat = GL_RG8;
       format = GL_RG;
       break;
     case 3:
+      internalFormat = GL_RGB8;
       format = GL_RGB;
       break;
-    default:
+    case 4:
+      internalFormat = GL_RGBA8;
+      format = GL_RGBA;
       break;
+    default:
+      return Result<void>::Err("Texture " + texture.path +
+                               " has unsupported channel count " +
+                               std::to_string(texture.nrComponents));
   }
 
-  glGenTextures(1, &texture.id);
+  const size_t kExpectedSize = static_cast<size_t>(texture.width) *
+                               static_cast<size_t>(texture.height) *
+                               static_cast<size_t>(texture.nrComponents);
+  if (texture.width <= 0 || texture.height <= 0 ||
+      texture.pixels.size() < kExpectedSize) {
+    return Result<void>::Err("Texture " + texture.path +
+                             " has invalid dimensions or too little data");
+  }
+
+  if (texture.id == 0) {
+    glGenTextures(1, &texture.id);
+  }
   glBindTexture(GL_TEXTURE_2D, texture.id);
-  glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(format), texture.width,
-               texture.height, 0, format, GL_UNSIGNED_BYTE, texture.data);
+  // Rows of 1- and 3-channel images are not 4-byte aligned in general.
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, texture.width, texture.height,
+               0, format, GL_UNSIGNED_BYTE, texture.pixels.data());
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);  // restore the GL default
   glGenerateMipmap(GL_TEXTURE_2D);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
                   GL_LINEAR_MIPMAP_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glBindTexture(GL_TEXTURE_2D, 0);
 
-  stbi_image_free(texture.data);
-  texture.data = nullptr;
+  texture.pixels = std::vector<unsigned char>();  // release RAM
+  return Result<void>::Ok();
 }
 
-Mgtt::Common::Result<void> SceneUploader::UploadMesh(
-    std::shared_ptr<Mgtt::Rendering::Mesh>& mesh, uint32_t shaderId) {
-  if (mesh == nullptr) {
-    return Mgtt::Common::Result<void>::Ok();
+// Materials hold non-owning texture references created before upload; give
+// them the GL ids now owned by the texture map.
+void PatchTextureId(Texture& texture, const TextureMap& textureMap) {
+  if (texture.path.empty()) {
+    return;
   }
+  if (const auto kIter = textureMap.find(texture.path);
+      kIter != textureMap.end()) {
+    texture.id = kIter->second.id;
+  }
+}
+
+void PatchMaterialIds(Node& node, const TextureMap& textureMap) {
+  if (node.mesh != nullptr) {
+    for (auto& primitive : node.mesh->meshPrimitives) {
+      auto& material = primitive.pbrMaterial;
+      PatchTextureId(material.baseColorTexture, textureMap);
+      PatchTextureId(material.metallicRoughnessTexture, textureMap);
+      PatchTextureId(material.normalTexture, textureMap);
+      PatchTextureId(material.emissiveTexture, textureMap);
+      PatchTextureId(material.occlusionTexture, textureMap);
+    }
+  }
+  for (const auto& child : node.children) {
+    PatchMaterialIds(*child, textureMap);
+  }
+}
+
+Result<void> ValidateMesh(const Mesh& mesh) {
+  const size_t kVertexCount = mesh.vertexPositionAttribs.size();
+  if (kVertexCount == 0) {
+    return Result<void>::Err("Mesh " + mesh.name +
+                             " has no vertex position attributes");
+  }
+  const auto kMatches = [kVertexCount](size_t count) {
+    return count == 0 || count == kVertexCount;
+  };
+  if (!kMatches(mesh.vertexNormalAttribs.size()) ||
+      !kMatches(mesh.vertexTextureAttribs.size())) {
+    return Result<void>::Err("Mesh " + mesh.name +
+                             ": normal/texcoord count differs from position "
+                             "count");
+  }
+  const bool kIndexOutOfRange = std::any_of(
+      mesh.indices.begin(), mesh.indices.end(), [kVertexCount](uint32_t index) {
+        return static_cast<size_t>(index) >= kVertexCount;
+      });
+  if (kIndexOutOfRange) {
+    return Result<void>::Err("Mesh " + mesh.name +
+                             " has an index beyond its vertex count");
+  }
+  return Result<void>::Ok();
+}
+
+// Upload one attribute array into its own buffer. Attributes the mesh does
+// not have, or the shader does not use (location -1), are skipped.
+template <typename T>
+void UploadAttribute(uint32_t& buffer, const std::vector<T>& attributes,
+                     GLuint shaderId, const char* name, GLint components) {
+  if (attributes.empty()) {
+    return;
+  }
+  glGenBuffers(1, &buffer);
+  glBindBuffer(GL_ARRAY_BUFFER, buffer);
+  glBufferData(GL_ARRAY_BUFFER,
+               static_cast<GLsizeiptr>(attributes.size() * sizeof(T)),
+               attributes.data(), GL_STATIC_DRAW);
+
+  const GLint kLocation = glGetAttribLocation(shaderId, name);
+  if (kLocation < 0) {
+    return;
+  }
+  const auto kIndex = static_cast<GLuint>(kLocation);
+  glEnableVertexAttribArray(kIndex);
+  glVertexAttribPointer(kIndex, components, GL_FLOAT, GL_FALSE,
+                        static_cast<GLsizei>(sizeof(T)), nullptr);
+}
+
+Result<void> UploadMesh(Mesh& mesh, GLuint shaderId) {
   if (HasValuesGreaterThanZero(
-          {mesh->ebo, mesh->pos, mesh->normal, mesh->tex})) {
-    return Mgtt::Common::Result<void>::Err(
-        "Mesh GL buffers must be 0 before UploadMesh (already uploaded?)");
+          {mesh.vao, mesh.ebo, mesh.pos, mesh.normal, mesh.tex})) {
+    return Result<void>::Err("Mesh " + mesh.name + " is already uploaded");
   }
-  if (mesh->vertexPositionAttribs.empty()) {
-    return Mgtt::Common::Result<void>::Err(
-        "Mesh has no vertex position attributes");
+  if (auto result = ValidateMesh(mesh); result.err()) {
+    return result;
   }
 
-  glGenVertexArrays(1, &mesh->vao);
-  glGenBuffers(1, &mesh->pos);
-  glGenBuffers(1, &mesh->normal);
-  glGenBuffers(1, &mesh->tex);
-  glGenBuffers(1, &mesh->ebo);
+  glGenVertexArrays(1, &mesh.vao);
+  glBindVertexArray(mesh.vao);
 
-  glBindVertexArray(mesh->vao);
+  if (!mesh.indices.empty()) {
+    glGenBuffers(1, &mesh.ebo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
+    glBufferData(
+        GL_ELEMENT_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(uint32_t)),
+        mesh.indices.data(), GL_STATIC_DRAW);
+  }
 
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->ebo);
-  glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-               static_cast<GLsizeiptr>(mesh->indices.size() * sizeof(uint32_t)),
-               mesh->indices.data(), GL_STATIC_DRAW);
+  UploadAttribute(mesh.pos, mesh.vertexPositionAttribs, shaderId,
+                  "inVertexPosition", 3);
+  UploadAttribute(mesh.normal, mesh.vertexNormalAttribs, shaderId,
+                  "inVertexNormal", 3);
+  UploadAttribute(mesh.tex, mesh.vertexTextureAttribs, shaderId,
+                  "inVertexTextureCoordinates", 2);
 
-  auto uploadAttrib = [&](uint32_t buf, auto& attribs, const char* attrName,
-                          GLint components) {
-    using T = typename std::decay_t<decltype(attribs)>::value_type;
-    glBindBuffer(GL_ARRAY_BUFFER, buf);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(attribs.size() * sizeof(T)),
-                 attribs.data(), GL_STATIC_DRAW);
-    const uint32_t kLoc = glGetAttribLocation(shaderId, attrName);
-    glEnableVertexAttribArray(kLoc);
-    glVertexAttribPointer(kLoc, components, GL_FLOAT, GL_FALSE, sizeof(T),
-                          nullptr);
-  };
-
-  uploadAttrib(mesh->pos, mesh->vertexPositionAttribs, "inVertexPosition", 3);
-  uploadAttrib(mesh->normal, mesh->vertexNormalAttribs, "inVertexNormal", 3);
-  uploadAttrib(mesh->tex, mesh->vertexTextureAttribs,
-               "inVertexTextureCoordinates", 2);
-
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->ebo);
-  glBindVertexArray(0);
-
-  return Mgtt::Common::Result<void>::Ok();
+  glBindVertexArray(0);  // the VAO keeps its element buffer binding
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  return Result<void>::Ok();
 }
 
-Mgtt::Common::Result<void> SceneUploader::UploadNode(
-    const std::shared_ptr<Mgtt::Rendering::Node>& node, uint32_t shaderId) {
-  if (node->mesh != nullptr) {
-    if (auto r = UploadMesh(node->mesh, shaderId); r.err()) {
-      return r;
+Result<void> UploadNode(Node& node, GLuint shaderId) {
+  if (node.mesh != nullptr) {
+    if (auto result = UploadMesh(*node.mesh, shaderId); result.err()) {
+      return result;
     }
   }
-  for (auto& child : node->children) {
-    if (auto r = UploadNode(child, shaderId); r.err()) {
-      return r;
+  for (const auto& child : node.children) {
+    if (auto result = UploadNode(*child, shaderId); result.err()) {
+      return result;
     }
   }
-  return Mgtt::Common::Result<void>::Ok();
+  return Result<void>::Ok();
 }
 
-void SceneUploader::PatchMaterialIds(
-    const std::shared_ptr<Mgtt::Rendering::Node>& node,
-    const std::map<std::string, Mgtt::Rendering::Texture>& textureMap) {
-  auto patchTex = [&](Mgtt::Rendering::Texture& tex) {
-    if (tex.id == 0 && !tex.path.empty()) {
-      // path is "folder/uri" — find the matching map entry by path suffix
-      for (const auto& [uri, mapTex] : textureMap) {
-        if (tex.path == mapTex.path) {
-          tex.id = mapTex.id;
-          break;
-        }
-      }
-    }
-  };
+}  // namespace
 
-  if (node->mesh != nullptr) {
-    for (auto& prim : node->mesh->meshPrimitives) {
-      auto& mat = prim.pbrMaterial;
-      patchTex(mat.baseColorTexture);
-      patchTex(mat.metallicRoughnessTexture);
-      patchTex(mat.normalTexture);
-      patchTex(mat.emissiveTexture);
-      patchTex(mat.occlusionTexture);
+Result<void> SceneUploader::Upload(Mgtt::Rendering::Scene& scene) {
+  const GLuint kShaderId = scene.shader.GetProgramId();
+  if (kShaderId == 0) {
+    return Result<void>::Err(
+        "Scene shader is not compiled; compile it before uploading");
+  }
+
+  for (auto& [key, texture] : scene.textureMap) {
+    if (auto result = UploadTexture(texture); result.err()) {
+      return result;
+    }
+  }
+  for (const auto& node : scene.nodes) {
+    PatchMaterialIds(*node, scene.textureMap);
+  }
+  for (const auto& node : scene.nodes) {
+    if (auto result = UploadNode(*node, kShaderId); result.err()) {
+      return result;
     }
   }
 
-  for (const auto& child : node->children) {
-    PatchMaterialIds(child, textureMap);
-  }
+  std::cout << "Scene uploaded to GPU: " << scene.path << '\n';
+  return Result<void>::Ok();
 }
 
 }  // namespace Mgtt::Rendering

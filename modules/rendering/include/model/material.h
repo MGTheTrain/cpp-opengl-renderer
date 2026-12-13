@@ -38,9 +38,6 @@ namespace Mgtt::Rendering {
  * @brief Base material type.
  */
 struct Material {
-  Material() = default;
-  ~Material() = default;
-
   std::string name;
 };
 
@@ -48,13 +45,16 @@ enum class AlphaMode { NONE, OPAQ, MASK, BLEND };
 
 /**
  * @brief PBR metal-roughness material.
+ *
+ * A plain, copyable value: its textures are non-owning references into
+ * Scene::textureMap, so several primitives can share one material by
+ * holding copies of it.
  */
 struct PbrMaterial : public Material {
-  PbrMaterial() = default;
-  ~PbrMaterial() = default;
-  PbrMaterial(PbrMaterial&&) noexcept = default;
-  PbrMaterial& operator=(PbrMaterial&&) noexcept = default;
-
+  /**
+   * @brief Reset to defaults. Deletes no GL objects: the textures are
+   * references, released by Scene::Clear().
+   */
   void Clear();
 
   NormalTexture normalTexture;
