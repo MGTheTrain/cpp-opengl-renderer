@@ -1,0 +1,2 @@
+# Google style; keep in sync with the clang-format hook in .pre-commit-config.yaml
+BasedOnStyle: Google

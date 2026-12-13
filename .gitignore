@@ -1,12 +1,21 @@
 # Build outputs
 build/
-build-test/
 x64/
+_CPack_Packages/
+
+# Personal CMake presets (CMakePresets.json is shared, this file is per developer)
+CMakeUserPresets.json
+
+# Editor/LSP caches (clangd)
+.cache/
+compile_commands.json
 
 # Packaging
 *.deb
 *.zip
 *.tar
+*.tar.gz
+*.tgz
 packages/
 
 # Platform binaries
@@ -14,6 +23,7 @@ packages/
 
 # Dependencies
 vcpkg_installed/
+assets/web/third-party/tinyusdz-install/
 
 # Secrets
 secrets.cfg
