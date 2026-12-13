@@ -6,7 +6,7 @@ A cross-platform C++ OpenGL renderer supporting glTF and USD scene loading with 
 
 ## Features
 
-- [x] Compilation on macOS, Ubuntu 24.04, Debian 12, Windows 11
+- [x] Compilation on macOS, Ubuntu 26.04, Debian 12, Windows 11
 - [x] glTF scene loading via tinygltf
 - [x] PBR shader pipeline (metal-roughness workflow)
 - [x] Image-based lighting (IBL) with equirectangular HDR environment maps
@@ -36,21 +36,23 @@ pip install pre-commit
 pre-commit run --all-files
 ```
 
-**clang-tidy** (static analysis — requires a compilation database):
+**clang-tidy** (static analysis — requires a compilation database). Run it in the
+Ubuntu devcontainer (`.devcontainer/ubuntu26.04-devel`) to get the same
+clang-tidy version as CI:
 ```sh
-cmake -B build \
+cmake -B build-tidy \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     -DCMAKE_BUILD_TYPE=Debug \
     -DBUILD_LIB=ON -DBUILD_APP=ON -DBUILD_TEST=OFF \
-    -DCMAKE_TOOLCHAIN_FILE=/tmp/vcpkg/scripts/buildsystems/vcpkg.cmake
+    -DCMAKE_TOOLCHAIN_FILE=third-party/vcpkg/scripts/buildsystems/vcpkg.cmake
 
 # All files
-find modules apps -name '*.cpp' | grep -v third-party \
-  | xargs -P$(nproc) clang-tidy -p build --config-file=.clang-tidy
+find modules apps -name '*.cpp' -not -path '*/test/*' \
+  | xargs -P"$(nproc)" clang-tidy -p build-tidy --config-file=.clang-tidy
 
 # Changed files only (faster during development)
-git diff --name-only HEAD | grep '\.cpp$' \
-  | xargs clang-tidy -p build --config-file=.clang-tidy
+git diff --name-only HEAD | grep '\.cpp$' | grep -v '/test/' \
+  | xargs clang-tidy -p build-tidy --config-file=.clang-tidy
 ```
 
 **SonarCloud** (deep semantic and security analysis — requires a SonarCloud account):
@@ -102,6 +104,12 @@ cd scripts/
 ```sh
 cd scripts/
 ./build.sh -CMakeToolchainFile ../third-party/vcpkg/scripts/buildsystems/vcpkg.cmake -RunTests
+```
+
+On headless Linux, e.g. the devcontainer, wrap in `xvfb-run -a`; without a display the GL tests are skipped, not run:
+```sh
+cd scripts/
+xvfb-run -a ./build.sh -CMakeToolchainFile ../third-party/vcpkg/scripts/buildsystems/vcpkg.cmake -RunTests
 ```
 
 **With versioned package suffix:**
@@ -158,5 +166,5 @@ cpack --config CPackConfig.cmake -G ZIP
 
 | App | Description |
 |-----|-------------|
-| [opengl-viewer](./apps/opengl-viewer/README.md) | Full PBR viewer with IBL and ImGui settings panel |
-| [rotating-textured-cube](./apps/rotating-textured-cube/README.md) | Minimal textured cube demo |
+| [opengl-viewer](./apps/opengl-viewer) | Full PBR viewer with IBL and ImGui settings panel |
+| [rotating-textured-cube](./apps/rotating-textured-cube) | Minimal textured cube demo |
