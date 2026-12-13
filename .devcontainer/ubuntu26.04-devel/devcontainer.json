@@ -1,0 +1,9 @@
+{
+    "name": "C++ Development (matches Ubuntu CI)",
+    "image": "ubuntu:26.04",   // keep in sync with the CI runner (see /etc/os-release step)
+    "containerEnv": {
+        "VCPKG_FORCE_SYSTEM_BINARIES": "1"   // required on arm64 (Apple Silicon) hosts
+    },
+    "postCreateCommand": "bash .devcontainer/scripts/install-dependencies.sh",
+    "remoteUser": "root"
+}
