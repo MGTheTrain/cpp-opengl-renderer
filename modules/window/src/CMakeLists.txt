@@ -18,33 +18,41 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-cmake_minimum_required(VERSION 3.10)
+# 3.13 for target_link_options
+cmake_minimum_required(VERSION 3.13)
 
 set(TARGET window)
 project(${TARGET})
 
-set(WINDOW_SRC glfw-context.cpp glfw-window.cpp)
+add_library(${TARGET} STATIC glfw-context.cpp glfw-window.cpp)
 
-add_library(${TARGET} STATIC ${WINDOW_SRC})
+target_compile_features(${TARGET} PUBLIC cxx_std_17)
 
-if(${BUILD_WEB})
-    # Emscripten -s flags must be passed as a single string, not as list items
-    # in target_compile_options, otherwise clang treats each value as a filename
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -s WASM=1 -s USE_GLFW=3 \
-        -fwasm-exceptions -s ASSERTIONS=2 -s SAFE_HEAP=1 \
-        -s NO_EXIT_RUNTIME=1 -s TOTAL_MEMORY=1024MB -O3")
+# PUBLIC: the window headers include result.h
+target_include_directories(${TARGET} PUBLIC
+    ${PROJECT_SOURCE_DIR}/../include
+    ${PROJECT_SOURCE_DIR}/../../common/include
+)
+
+if(BUILD_WEB)
+    # -sKEY=VALUE without a space is one token, so it is safe in target_*
+    # commands. Only settings that matter at compile time belong here.
+    # Link-time settings (WASM, TOTAL_MEMORY, ASSERTIONS, SAFE_HEAP,
+    # NO_EXIT_RUNTIME, ...) are ignored when compiling a static library and
+    # must be set on the final executable instead.
+    # Keep -fwasm-exceptions consistent across all modules while any of them
+    # still throws.
+    target_compile_options(${TARGET} PUBLIC -sUSE_GLFW=3 -fwasm-exceptions)
+    target_link_options(${TARGET} INTERFACE -sUSE_GLFW=3 -fwasm-exceptions)
 else()
     find_package(glfw3 CONFIG REQUIRED)
     target_link_libraries(${TARGET} PUBLIC glfw)
 endif()
 
-target_include_directories(${TARGET} PUBLIC
-    ${PROJECT_SOURCE_DIR}/../include
-)
-
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_compile_options(${TARGET} PRIVATE
-        --coverage -fprofile-arcs -ftest-coverage)
+    target_compile_options(${TARGET} PRIVATE --coverage)
+    # The gcov runtime is needed when the consuming executable is linked
+    target_link_options(${TARGET} INTERFACE --coverage)
 endif()
 
 install(TARGETS ${TARGET})
