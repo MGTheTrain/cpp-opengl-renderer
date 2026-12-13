@@ -163,7 +163,6 @@ class OpenGlViewer {
   // Helpers
   [[nodiscard]] Mgtt::Rendering::ISceneImporter* ImporterFor(
       std::string_view path);
-  static void FramebufferSizeCallback(GLFWwindow*, int width, int height);
 
   // Platform constants
   struct Platform {

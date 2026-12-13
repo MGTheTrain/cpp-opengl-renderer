@@ -170,6 +170,25 @@ TEST_F(TextureManagerTest, LoadFromHdrValidPathCreatesCubeMap) {
   EXPECT_GT(container->cubeMapTextureId, 0u);
 }
 
+TEST_F(TextureManagerTest, LoadingIblKeepsTheCallersViewport) {
+  // Regression: the 128x128 render-to-texture viewport leaked to the caller.
+  std::optional<RenderTexturesContainer> container;
+  ASSERT_NO_FATAL_FAILURE(CreateContainer(container));
+  glViewport(3, 5, 37, 21);
+
+  ASSERT_TRUE(
+      textureManager.LoadFromHdr(*container, "assets/texture/surgery.jpg")
+          .ok());
+  ASSERT_TRUE(textureManager.LoadBrdfLut(*container).ok());
+
+  GLint viewport[4] = {};
+  glGetIntegerv(GL_VIEWPORT, viewport);
+  EXPECT_EQ(viewport[0], 3);
+  EXPECT_EQ(viewport[1], 5);
+  EXPECT_EQ(viewport[2], 37);
+  EXPECT_EQ(viewport[3], 21);
+}
+
 TEST_F(TextureManagerTest, LoadBrdfLutWithoutShaderReturnsErr) {
   RenderTexturesContainer container;
   EXPECT_TRUE(textureManager.LoadBrdfLut(container).err());

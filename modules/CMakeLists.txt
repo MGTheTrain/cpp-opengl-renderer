@@ -18,6 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+
 # Library code reports errors through Mgtt::Common::Result; exceptions are
 # disabled so the compiler rejects any throw/try/catch in it. PRIVATE: only
 # the library's own sources are affected, consumers and test executables
