@@ -21,28 +21,43 @@
 // SOFTWARE.
 
 #pragma once
+
 #include <result.h>
 #include <scene.h>
 
-#include <string>
 #include <string_view>
+#include <utility>
 
 namespace Mgtt::Rendering {
 
 /**
- * @brief Interface for importing 3D scenes.
- *
- * This interface defines methods for loading and clearing 3D scenes.
+ * @brief Interface for importing 3D scenes into CPU-side Scene data.
  */
 class ISceneImporter {
  public:
-  /**
-   * @brief Virtual destructor.
-   */
   virtual ~ISceneImporter() noexcept = default;
 
-  // Non-copyable, non-movable interface. Concrete types decide their own
-  // ownership semantics.
+  /**
+   * @brief Parse a scene file into CPU-side data. Makes no GL calls; upload
+   * the result with SceneUploader afterwards.
+   *
+   * Strong guarantee: on failure `scene` is left unchanged. On success its
+   * previous geometry, materials, textures and bounds are replaced, while
+   * its shader and transform (pos, rot, scale, mvp, matrix) are kept.
+   *
+   * @return Ok on success, Err describing the first problem found.
+   */
+  [[nodiscard]] virtual Mgtt::Common::Result<void> Load(
+      Mgtt::Rendering::Scene& scene, std::string_view path) = 0;
+
+  /**
+   * @brief Release all RAM and VRAM resources held by the scene.
+   */
+  virtual void Clear(Mgtt::Rendering::Scene& scene) noexcept = 0;
+
+ protected:
+  // Protected (CG C.67): no slicing through ISceneImporter&, derived types
+  // stay movable.
   ISceneImporter() = default;
   ISceneImporter(const ISceneImporter&) = delete;
   ISceneImporter& operator=(const ISceneImporter&) = delete;
@@ -50,21 +65,20 @@ class ISceneImporter {
   ISceneImporter& operator=(ISceneImporter&&) noexcept = default;
 
   /**
-   * @brief Load the scene from a specified file path.
-   *
-   * @param scene Reference to the 3D scene to populate.
-   * @param path  File path from which to load the scene.
-   * @return Ok on success, Err with a descriptive message on failure.
+   * @brief Commit a successfully loaded scene into `target`, keeping the
+   * target's shader and transform. Used as the final step of Load().
    */
-  [[nodiscard]] virtual Mgtt::Common::Result<void> Load(
-      Mgtt::Rendering::Scene& scene, std::string_view path) = 0;
-
-  /**
-   * @brief Release all RAM and VRAM resources held by the scene.
-   *
-   * @param scene Reference to the 3D scene to clear.
-   */
-  virtual void Clear(Mgtt::Rendering::Scene& scene) noexcept = 0;
+  static void ReplaceSceneContent(Mgtt::Rendering::Scene& target,
+                                  Mgtt::Rendering::Scene&& loaded) noexcept {
+    loaded.name = std::move(target.name);
+    loaded.pos = target.pos;
+    loaded.rot = target.rot;
+    loaded.scale = target.scale;
+    loaded.mvp = target.mvp;
+    loaded.matrix = target.matrix;
+    loaded.shader = std::move(target.shader);
+    target = std::move(loaded);
+  }
 };
 
 }  // namespace Mgtt::Rendering

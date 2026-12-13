@@ -24,17 +24,6 @@
 
 namespace Mgtt::Rendering {
 
-void PbrMaterial::Clear() {
-  baseColorTexture.Clear();
-  metallicRoughnessTexture.Clear();
-  normalTexture.Clear();
-  emissiveTexture.Clear();
-  occlusionTexture.Clear();
-
-  name.clear();
-  alphaCutoff = 0.0f;
-  doubleSided = false;
-  alphaMode = AlphaMode::OPAQ;
-}
+void PbrMaterial::Clear() { *this = PbrMaterial{}; }
 
 }  // namespace Mgtt::Rendering

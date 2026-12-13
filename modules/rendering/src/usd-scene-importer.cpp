@@ -22,328 +22,342 @@
 
 #include <stb_image.h>
 #include <usd-scene-importer.h>
+#include <utils.h>
 
+#include <algorithm>
 #include <cfloat>
+#include <cstring>
 #include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <tinyusdz.hh>
+#include <tydra/render-data.hh>
+#include <tydra/scene-access.hh>
+#include <utility>
+#include <vector>
 
 namespace Mgtt::Rendering {
 
-Mgtt::Common::Result<void> UsdSceneImporter::Load(Mgtt::Rendering::Scene& scene,
-                                                  std::string_view path) {
-  if (scene.shader.GetProgramId() == 0) {
-    return Mgtt::Common::Result<void>::Err("Shader program does not exist");
-  }
+namespace {
 
-  const std::string kPathStr(path);
+using Mgtt::Common::Result;
+namespace tydra = tinyusdz::tydra;
 
-  auto hasSuffix = [&](std::string_view suffix) {
-    return kPathStr.size() >= suffix.size() &&
-           kPathStr.compare(kPathStr.size() - suffix.size(), suffix.size(),
-                            suffix) == 0;
-  };
-
-  if (!hasSuffix(".usd") && !hasSuffix(".USD") && !hasSuffix(".usda") &&
-      !hasSuffix(".USDA") && !hasSuffix(".usdc") && !hasSuffix(".USDC") &&
-      !hasSuffix(".usdz") && !hasSuffix(".USDZ")) {
-    return Mgtt::Common::Result<void>::Err("Unsupported file suffix: " +
-                                           kPathStr);
-  }
-
-  if (!tinyusdz::IsUSD(kPathStr)) {
-    return Mgtt::Common::Result<void>::Err(
-        "File not found or not a USD format: " + kPathStr);
-  }
-
-  scene.path = kPathStr;
-
-  std::string warn;
-  std::string err;
-  tinyusdz::Stage stage;
-
-  if (!tinyusdz::LoadUSDFromFile(kPathStr, &stage, &warn, &err)) {
-    Clear(scene);
-    return Mgtt::Common::Result<void>::Err(
-        "Failed to load USD file: " + kPathStr +
-        (err.empty() ? "" : " — " + err));
-  }
-  if (!warn.empty()) {
-    std::cout << "USD load warning: " << warn << '\n';
-  }
-
-  tinyusdz::tydra::RenderScene renderScene;
-  tinyusdz::tydra::RenderSceneConverter converter;
-  tinyusdz::tydra::RenderSceneConverterEnv env(stage);
-
-  env.mesh_config.triangulate = true;
-  env.mesh_config.build_vertex_indices = true;
-  env.scene_config.load_texture_assets = true;
-
-  const size_t kSep = kPathStr.find_last_of("\\/");
-  const std::string kBaseDir =
-      kSep != std::string::npos ? kPathStr.substr(0, kSep + 1) : "";
-  env.set_search_paths({kBaseDir});
-
-  if (!converter.ConvertToRenderScene(env, &renderScene)) {
-    Clear(scene);
-    return Mgtt::Common::Result<void>::Err(
-        "Failed to convert USD stage to RenderScene: " + converter.GetError());
-  }
-
-  const std::string kConverterWarn = converter.GetWarning();
-  if (!kConverterWarn.empty()) {
-    std::cout << "RenderScene converter warning: " << kConverterWarn << '\n';
-  }
-
-  if (auto r = LoadTextures(scene, renderScene); r.err()) {
-    Clear(scene);
-    return r;
-  }
-
-  LoadMaterials(scene, renderScene);
-
-  if (auto r = LoadMeshes(scene, renderScene); r.err()) {
-    Clear(scene);
-    return r;
-  }
-
-  // Compute scene AABB from all loaded meshes
-  scene.aabb.min = glm::vec3(FLT_MAX);
-  scene.aabb.max = glm::vec3(-FLT_MAX);
-
-  for (const auto& node : scene.nodes) {
-    if (node->mesh != nullptr) {
-      scene.aabb.min = glm::min(scene.aabb.min, node->mesh->aabb.min);
-      scene.aabb.max = glm::max(scene.aabb.max, node->mesh->aabb.max);
-    }
-  }
-
-  scene.aabb.center = (scene.aabb.min + scene.aabb.max) * 0.5f;
-
-  const glm::vec3 kTmpScale = scene.aabb.max - scene.aabb.min;
-  scene.aabb.scale =
-      (kTmpScale.x <= 0.0f || kTmpScale.y <= 0.0f || kTmpScale.z <= 0.0f)
-          ? 1.0f
-          : glm::max(kTmpScale.x, glm::max(kTmpScale.y, kTmpScale.z));
-
-  std::cout << "USD scene loaded: " << kPathStr
-            << " (scale=" << scene.aabb.scale << ")\n";
-  return Mgtt::Common::Result<void>::Ok();
+template <typename T>
+bool InRange(int64_t index, const std::vector<T>& items) {
+  return index >= 0 && static_cast<uint64_t>(index) < items.size();
 }
 
-void UsdSceneImporter::Clear(Mgtt::Rendering::Scene& scene) noexcept {
-  scene.Clear();
+// Decode an encoded image (PNG, JPEG, ...) from a file or memory with stb.
+// The stb buffer is copied into the texture and freed right away.
+Result<void> DecodeWithStb(Texture& texture, stbi_uc* decoded,
+                           const std::string& source) {
+  if (decoded == nullptr) {
+    return Result<void>::Err("Failed to decode texture " + source + ": " +
+                             (stbi_failure_reason() != nullptr
+                                  ? stbi_failure_reason()
+                                  : "unknown error"));
+  }
+  const size_t kSize = static_cast<size_t>(texture.width) *
+                       static_cast<size_t>(texture.height) *
+                       static_cast<size_t>(texture.nrComponents);
+  texture.pixels.assign(decoded, decoded + kSize);
+  stbi_image_free(decoded);
+  return Result<void>::Ok();
 }
 
-Mgtt::Common::Result<void> UsdSceneImporter::LoadTextures(
-    Mgtt::Rendering::Scene& scene,
-    const tinyusdz::tydra::RenderScene& renderScene) {
-  // Derive the directory of the USD file for resolving relative texture paths
-  const size_t kSep = scene.path.find_last_of("\\/");
-  const std::string kBaseDir =
-      kSep != std::string::npos ? scene.path.substr(0, kSep + 1) : "";
+// Fills scene.textureMap; returns the map key of every image, by index
+// ("" for images that were skipped).
+Result<std::vector<std::string>> LoadTextures(
+    Scene& scene, const tydra::RenderScene& renderScene) {
+  const std::string kBaseDir = ParentDirectory(scene.path);
+  std::vector<std::string> keys(renderScene.images.size());
 
-  for (const auto& uvTex : renderScene.textures) {
-    if (uvTex.texture_image_id < 0) {
-      continue;
+  for (size_t index = 0; index < renderScene.images.size(); ++index) {
+    const tydra::TextureImage& image = renderScene.images[index];
+    Texture texture;
+    texture.name = image.asset_identifier;
+
+    std::string resolvedPath;
+    if (!image.asset_identifier.empty()) {
+      resolvedPath = image.asset_identifier;
+      const bool kAbsolute = resolvedPath.front() == '/' ||
+                             resolvedPath.find(":/") != std::string::npos ||
+                             resolvedPath.find(":\\") != std::string::npos;
+      if (!kAbsolute) {
+        resolvedPath = kBaseDir + resolvedPath;
+      }
     }
+    texture.path = !resolvedPath.empty()
+                       ? resolvedPath
+                       : scene.path + "#image" + std::to_string(index);
 
-    const size_t kImgIdx = static_cast<size_t>(uvTex.texture_image_id);
-    if (kImgIdx >= renderScene.images.size()) {
-      continue;
-    }
-
-    const auto& texImage = renderScene.images[kImgIdx];
-
-    Mgtt::Rendering::Texture texture;
-    texture.name = uvTex.prim_name;
-    texture.path = texImage.asset_identifier;
-
-    if (!texture.path.empty()) {
-      // Resolve relative paths against the USD file's directory
-      std::string kResolvedPath = texture.path;
-      if (!kBaseDir.empty() && texture.path.find(":/") == std::string::npos &&
-          texture.path.find(":\\") == std::string::npos &&
-          texture.path[0] != '/') {
-        kResolvedPath = kBaseDir + texture.path;
+    const bool kHasBuffer = InRange(image.buffer_id, renderScene.buffers);
+    if (image.decoded && kHasBuffer) {
+      // Tydra already decoded the texels (load_texture_assets = true).
+      if (image.texelComponentType != tydra::ComponentType::UInt8) {
+        std::cout << "Skipping non-8-bit texture " << texture.path << '\n';
+        continue;
       }
-
-      texture.data = stbi_load(kResolvedPath.c_str(), &texture.width,
-                               &texture.height, &texture.nrComponents, 0);
-      if (texture.data == nullptr) {
-        return Mgtt::Common::Result<void>::Err(
-            "Failed to load texture from path: " + kResolvedPath);
+      const auto& buffer = renderScene.buffers[image.buffer_id].data;
+      const size_t kSize = static_cast<size_t>(std::max(image.width, 0)) *
+                           static_cast<size_t>(std::max(image.height, 0)) *
+                           static_cast<size_t>(std::max(image.channels, 0));
+      if (kSize == 0 || image.channels > 4 || buffer.size() < kSize) {
+        return Result<std::vector<std::string>>::Err(
+            "Invalid decoded texture data: " + texture.path);
       }
-    } else if (texImage.buffer_id >= 0) {
-      const size_t kBufIdx = static_cast<size_t>(texImage.buffer_id);
-      if (kBufIdx >= renderScene.buffers.size()) {
-        return Mgtt::Common::Result<void>::Err(
-            "Buffer index out of range for texture: " + texture.path);
+      texture.width = image.width;
+      texture.height = image.height;
+      texture.nrComponents = image.channels;
+      texture.pixels.assign(buffer.begin(), buffer.begin() + kSize);
+    } else if (!resolvedPath.empty()) {
+      stbi_uc* decoded = stbi_load(resolvedPath.c_str(), &texture.width,
+                                   &texture.height, &texture.nrComponents, 0);
+      if (auto result = DecodeWithStb(texture, decoded, resolvedPath);
+          result.err()) {
+        return Result<std::vector<std::string>>::Err(result.error());
       }
-
-      const auto& buf = renderScene.buffers[kBufIdx];
-      if (!buf.data.empty()) {
-        texture.data = stbi_load_from_memory(
-            reinterpret_cast<const stbi_uc*>(buf.data.data()),
-            static_cast<int>(buf.data.size()), &texture.width, &texture.height,
-            &texture.nrComponents, 0);
-
-        if (texture.data == nullptr) {
-          return Mgtt::Common::Result<void>::Err(
-              "Failed to decode texture from buffer: " + texture.path);
-        }
+    } else if (kHasBuffer) {
+      // Raw encoded bytes (e.g. PNG data embedded in the stage).
+      const auto& buffer = renderScene.buffers[image.buffer_id].data;
+      stbi_uc* decoded = stbi_load_from_memory(
+          buffer.data(), static_cast<int>(buffer.size()), &texture.width,
+          &texture.height, &texture.nrComponents, 0);
+      if (auto result = DecodeWithStb(texture, decoded, texture.path);
+          result.err()) {
+        return Result<std::vector<std::string>>::Err(result.error());
       }
     } else {
       continue;
     }
 
-    scene.textureMap[uvTex.prim_name] = std::move(texture);
+    keys[index] = texture.path;
+    scene.textureMap.insert_or_assign(texture.path, std::move(texture));
   }
 
   std::cout << "All textures loaded to RAM for USD scene " << scene.path
             << '\n';
-  return Mgtt::Common::Result<void>::Ok();
+  return Result<std::vector<std::string>>::Ok(std::move(keys));
 }
 
-void UsdSceneImporter::LoadMaterials(
-    Mgtt::Rendering::Scene& scene,
-    const tinyusdz::tydra::RenderScene& renderScene) {
-  // Look up a Texture from the map by UVTexture index in renderScene.textures
-  auto lookupTex = [&](int32_t texId) -> Mgtt::Rendering::Texture {
-    if (texId < 0 ||
-        static_cast<size_t>(texId) >= renderScene.textures.size()) {
+void LoadMaterials(Scene& scene, const tydra::RenderScene& renderScene,
+                   const std::vector<std::string>& imageKeys) {
+  // Non-owning reference to the texture behind UVTexture `textureId`, or an
+  // empty texture if there is none.
+  const auto kLookupTexture = [&](int64_t textureId) -> Texture {
+    if (!InRange(textureId, renderScene.textures)) {
       return Texture{};
     }
-    const auto& uvTex = renderScene.textures[static_cast<size_t>(texId)];
-    auto iter = scene.textureMap.find(uvTex.prim_name);
-    return iter != scene.textureMap.end() ? iter->second : Texture{};
+    const int64_t kImageId = renderScene.textures[textureId].texture_image_id;
+    if (!InRange(kImageId, imageKeys) || imageKeys[kImageId].empty()) {
+      return Texture{};
+    }
+    const auto kIter = scene.textureMap.find(imageKeys[kImageId]);
+    return kIter != scene.textureMap.end() ? kIter->second.Reference()
+                                           : Texture{};
   };
 
   for (const auto& tydraMaterial : renderScene.materials) {
-    Mgtt::Rendering::PbrMaterial pbr;
+    PbrMaterial pbr;
     pbr.name = tydraMaterial.name;
 
-    // surfaceShader is a PreviewSurfaceShader
-    // Each ShaderParam<T> has:
-    //   .texture_id (int32_t, -1 = no texture)
-    //   .value (T, the fallback/constant value)
-    const auto& ss = tydraMaterial.surfaceShader;
+    // surfaceShader is a PreviewSurfaceShader. Each ShaderParam<T> has
+    // .texture_id (-1 = no texture) and .value (the constant fallback).
+    const auto& shader = tydraMaterial.surfaceShader;
 
     pbr.baseColorTexture = BaseColorTexture(
-        lookupTex(ss.diffuseColor.texture_id),
-        glm::vec4(ss.diffuseColor.value[0], ss.diffuseColor.value[1],
-                  ss.diffuseColor.value[2], 1.0f));
-
+        kLookupTexture(shader.diffuseColor.texture_id),
+        glm::vec4(shader.diffuseColor.value[0], shader.diffuseColor.value[1],
+                  shader.diffuseColor.value[2], 1.0f));
     pbr.metallicRoughnessTexture =
-        MetallicRoughnessTexture(lookupTex(ss.metallic.texture_id),
-                                 ss.metallic.value, ss.roughness.value);
-
-    pbr.normalTexture = NormalTexture(lookupTex(ss.normal.texture_id), 1.0f);
-
-    pbr.occlusionTexture = OcclusionTexture(lookupTex(ss.occlusion.texture_id),
-                                            ss.occlusion.value);
-
+        MetallicRoughnessTexture(kLookupTexture(shader.metallic.texture_id),
+                                 shader.metallic.value, shader.roughness.value);
+    pbr.normalTexture =
+        NormalTexture(kLookupTexture(shader.normal.texture_id), 1.0f);
+    pbr.occlusionTexture = OcclusionTexture(
+        kLookupTexture(shader.occlusion.texture_id), shader.occlusion.value);
     pbr.emissiveTexture = EmissiveTexture(
-        lookupTex(ss.emissiveColor.texture_id),
-        glm::vec3(ss.emissiveColor.value[0], ss.emissiveColor.value[1],
-                  ss.emissiveColor.value[2]));
+        kLookupTexture(shader.emissiveColor.texture_id),
+        glm::vec3(shader.emissiveColor.value[0], shader.emissiveColor.value[1],
+                  shader.emissiveColor.value[2]));
 
-    // opacityThreshold maps to alphaCutoff
-    pbr.alphaCutoff = ss.opacityThreshold.value;
-    pbr.doubleSided = false;  // not on RenderMaterial — default false
+    pbr.alphaCutoff = shader.opacityThreshold.value;
+    pbr.doubleSided = false;  // not on RenderMaterial
     pbr.alphaMode = AlphaMode::OPAQ;
 
     scene.materials.push_back(std::move(pbr));
   }
 }
 
-Mgtt::Common::Result<void> UsdSceneImporter::LoadMeshes(
-    Mgtt::Rendering::Scene& scene,
-    const tinyusdz::tydra::RenderScene& renderScene) {
+// Copy a per-vertex attribute (e.g. float3 normals) into `out`. Fails on an
+// unexpected format, non-per-vertex data or a count other than vertexCount.
+template <typename Vec>
+Result<void> CopyVertexAttribute(const tydra::VertexAttribute& attribute,
+                                 tydra::VertexAttributeFormat expectedFormat,
+                                 size_t vertexCount, const std::string& what,
+                                 std::vector<Vec>& out) {
+  if (attribute.format != expectedFormat || attribute.elementSize != 1) {
+    return Result<void>::Err(what + ": unsupported attribute format");
+  }
+  if (!attribute.is_vertex()) {
+    return Result<void>::Err(
+        what +
+        ": only per-vertex data is supported (face-varying data "
+        "could not be converted)");
+  }
+  const size_t kStride = attribute.stride_bytes();
+  if (attribute.vertex_count() != vertexCount || kStride < sizeof(Vec)) {
+    return Result<void>::Err(what + ": count differs from point count");
+  }
+  const auto& data = attribute.get_data();
+  out.resize(vertexCount);
+  for (size_t i = 0; i < vertexCount; ++i) {
+    std::memcpy(&out[i], data.data() + (i * kStride), sizeof(Vec));
+  }
+  return Result<void>::Ok();
+}
+
+Result<void> LoadMeshes(Scene& scene, const tydra::RenderScene& renderScene) {
   for (const auto& tydraMesh : renderScene.meshes) {
-    auto newNode = std::make_shared<Mgtt::Rendering::Node>();
-    newNode->name = tydraMesh.prim_name;
-    newNode->matrix = glm::mat4(1.0f);  // world matrix not on RenderMesh;
-                                        // use node hierarchy if needed
-
-    auto newMesh = std::make_shared<Mgtt::Rendering::Mesh>();
-    newMesh->name = tydraMesh.prim_name;
-
-    // Vertex positions — vec3 array
-    for (const auto& pt : tydraMesh.points) {
-      newMesh->vertexPositionAttribs.emplace_back(pt[0], pt[1], pt[2]);
+    const std::string& kName = tydraMesh.prim_name;
+    const size_t kVertexCount = tydraMesh.points.size();
+    if (kVertexCount == 0) {
+      continue;
     }
 
-    // Normals — VertexAttribute with raw float3 data
+    auto mesh = std::make_shared<Mesh>();
+    mesh->name = kName;
+    mesh->vertexPositionAttribs.reserve(kVertexCount);
+    for (const auto& point : tydraMesh.points) {
+      mesh->vertexPositionAttribs.emplace_back(point[0], point[1], point[2]);
+    }
+
     if (!tydraMesh.normals.empty()) {
-      const size_t kCount = tydraMesh.normals.vertex_count();
-      const auto* kData = reinterpret_cast<const tinyusdz::value::float3*>(
-          tydraMesh.normals.get_data().data());
-      for (size_t i = 0; i < kCount; ++i) {
-        newMesh->vertexNormalAttribs.emplace_back(kData[i][0], kData[i][1],
-                                                  kData[i][2]);
+      if (auto result = CopyVertexAttribute(
+              tydraMesh.normals, tydra::VertexAttributeFormat::Vec3,
+              kVertexCount, kName + " normals", mesh->vertexNormalAttribs);
+          result.err()) {
+        return result;
       }
     } else {
-      newMesh->vertexNormalAttribs.assign(newMesh->vertexPositionAttribs.size(),
-                                          glm::vec3(0.0f));
+      mesh->vertexNormalAttribs.assign(kVertexCount, glm::vec3(0.0f));
     }
 
-    // Texcoords — unordered_map<uint32_t, VertexAttribute>, slot 0 = primary
-    auto tcIt = tydraMesh.texcoords.find(0);
-    if (tcIt != tydraMesh.texcoords.end() && !tcIt->second.empty()) {
-      const size_t kCount = tcIt->second.vertex_count();
-      const auto* kData = reinterpret_cast<const tinyusdz::value::float2*>(
-          tcIt->second.get_data().data());
-      for (size_t i = 0; i < kCount; ++i) {
-        newMesh->vertexTextureAttribs.emplace_back(kData[i][0], kData[i][1]);
+    const auto kTexcoords = tydraMesh.texcoords.find(0);
+    if (kTexcoords != tydraMesh.texcoords.end() &&
+        !kTexcoords->second.empty()) {
+      if (auto result = CopyVertexAttribute(
+              kTexcoords->second, tydra::VertexAttributeFormat::Vec2,
+              kVertexCount, kName + " texcoords", mesh->vertexTextureAttribs);
+          result.err()) {
+        return result;
       }
     } else {
-      newMesh->vertexTextureAttribs.assign(
-          newMesh->vertexPositionAttribs.size(), glm::vec2(0.0f));
+      mesh->vertexTextureAttribs.assign(kVertexCount, glm::vec2(0.0f));
     }
 
-    // Indices — faceVertexIndices() returns triangulatedFaceVertexIndices
-    // when triangulated, usdFaceVertexIndices otherwise
-    for (const auto kIdx : tydraMesh.faceVertexIndices()) {
-      newMesh->indices.push_back(kIdx);
+    // Triangulated indices when triangulate = true.
+    for (const uint32_t kIndex : tydraMesh.faceVertexIndices()) {
+      if (kIndex >= kVertexCount) {
+        return Result<void>::Err("Mesh " + kName +
+                                 " has an index beyond its point count");
+      }
+      mesh->indices.push_back(kIndex);
     }
 
-    // AABB — compute from points since RenderMesh has no extent field
-    newMesh->aabb.min = glm::vec3(FLT_MAX);
-    newMesh->aabb.max = glm::vec3(-FLT_MAX);
-    for (const auto& pos : newMesh->vertexPositionAttribs) {
-      newMesh->aabb.min = glm::min(newMesh->aabb.min, pos);
-      newMesh->aabb.max = glm::max(newMesh->aabb.max, pos);
+    // RenderMesh has no extent, so compute the bounds from the points.
+    for (const auto& position : mesh->vertexPositionAttribs) {
+      mesh->aabb.min = glm::min(mesh->aabb.min, position);
+      mesh->aabb.max = glm::max(mesh->aabb.max, position);
     }
 
-    Mgtt::Rendering::MeshPrimitive prim;
-    prim.name = tydraMesh.prim_name;
+    MeshPrimitive prim;
+    prim.name = kName;
     prim.firstIndex = 0;
-    prim.indexCount = static_cast<uint32_t>(newMesh->indices.size());
-    prim.vertexCount =
-        static_cast<uint32_t>(newMesh->vertexPositionAttribs.size());
-    prim.hasIndices = !newMesh->indices.empty();
-    prim.aabb = newMesh->aabb;
-
-    const int kMatId = tydraMesh.material_id;
-    if (kMatId >= 0 && static_cast<size_t>(kMatId) < scene.materials.size()) {
-      prim.pbrMaterial =
-          std::move(scene.materials[static_cast<size_t>(kMatId)]);
+    prim.indexCount = static_cast<uint32_t>(mesh->indices.size());
+    prim.vertexCount = static_cast<uint32_t>(kVertexCount);
+    prim.hasIndices = !mesh->indices.empty();
+    prim.aabb = mesh->aabb;
+    if (InRange(tydraMesh.material_id, scene.materials)) {
+      // Copy: several meshes may share one material.
+      prim.pbrMaterial = scene.materials[tydraMesh.material_id];
     }
+    mesh->meshPrimitives.push_back(std::move(prim));
 
-    newMesh->meshPrimitives.push_back(std::move(prim));
+    auto node = std::make_shared<Node>();
+    node->name = kName;
+    node->mesh = std::move(mesh);
+    std::cout << "Allocated USD node " << node->name << '\n';
+    scene.nodes.push_back(std::move(node));
+  }
+  return Result<void>::Ok();
+}
 
-    // GPU upload deferred to SceneUploader::Upload()
-    newNode->mesh = std::move(newMesh);
+}  // namespace
 
-    std::cout << "Allocated USD node " << newNode->name << '\n';
-    scene.nodes.push_back(std::move(newNode));
+Result<void> UsdSceneImporter::Load(Scene& scene, std::string_view path) {
+  const std::string kPath(path);
+  if (!HasExtension(kPath, {".usd", ".usda", ".usdc", ".usdz"})) {
+    return Result<void>::Err("Unsupported file suffix: " + kPath);
+  }
+  if (!tinyusdz::IsUSD(kPath)) {
+    return Result<void>::Err("File not found or not a USD format: " + kPath);
   }
 
-  return Mgtt::Common::Result<void>::Ok();
+  std::string warn;
+  std::string err;
+  tinyusdz::Stage stage;
+  if (!tinyusdz::LoadUSDFromFile(kPath, &stage, &warn, &err)) {
+    return Result<void>::Err("Failed to load USD file: " + kPath +
+                             (err.empty() ? "" : " — " + err));
+  }
+  if (!warn.empty()) {
+    std::cout << "USD load warning: " << warn << '\n';
+  }
+
+  tydra::RenderScene renderScene;
+  tydra::RenderSceneConverter converter;
+  tydra::RenderSceneConverterEnv env(stage);
+  env.mesh_config.triangulate = true;
+  env.mesh_config.build_vertex_indices = true;
+  env.scene_config.load_texture_assets = true;
+  env.set_search_paths({ParentDirectory(kPath)});
+
+  if (!converter.ConvertToRenderScene(env, &renderScene)) {
+    return Result<void>::Err("Failed to convert USD stage to RenderScene: " +
+                             converter.GetError());
+  }
+  if (const std::string kWarn = converter.GetWarning(); !kWarn.empty()) {
+    std::cout << "RenderScene converter warning: " << kWarn << '\n';
+  }
+
+  // Build into a fresh scene; `scene` is only touched once everything worked.
+  Scene loaded;
+  loaded.path = kPath;
+
+  auto imageKeys = LoadTextures(loaded, renderScene);
+  if (imageKeys.err()) {
+    return Result<void>::Err(imageKeys.error());
+  }
+  LoadMaterials(loaded, renderScene, imageKeys.value());
+  if (auto result = LoadMeshes(loaded, renderScene); result.err()) {
+    return result;
+  }
+
+  for (const auto& node : loaded.nodes) {
+    loaded.aabb.min = glm::min(loaded.aabb.min, node->mesh->aabb.min);
+    loaded.aabb.max = glm::max(loaded.aabb.max, node->mesh->aabb.max);
+  }
+  UpdateCenterAndScale(loaded.aabb);
+
+  std::cout << "USD scene loaded: " << kPath << " (scale=" << loaded.aabb.scale
+            << ")\n";
+  ReplaceSceneContent(scene, std::move(loaded));
+  return Result<void>::Ok();
 }
+
+void UsdSceneImporter::Clear(Scene& scene) noexcept { scene.Clear(); }
 
 }  // namespace Mgtt::Rendering

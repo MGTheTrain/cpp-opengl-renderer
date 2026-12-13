@@ -23,48 +23,38 @@
 #pragma once
 
 #include <iscene-importer.h>
+#include <result.h>
+#include <scene.h>
 
-#include <string>
 #include <string_view>
-#include <tinyusdz.hh>
-#include <tydra/render-data.hh>
-#include <tydra/scene-access.hh>
 
 namespace Mgtt::Rendering {
 
 /**
- * @brief Concrete ISceneImporter for loading USD / USDA / USDC / USDZ scenes.
+ * @brief CPU-side importer for USD / USDA / USDC / USDZ scenes.
  *
- * CPU-side only. Parses the USD stage via tinyusdz and converts it to the
- * Mgtt::Rendering::Scene representation using the Tydra RenderScene API.
- * No GL calls are made. Call SceneUploader::Upload() afterwards.
+ * Parses the stage with tinyusdz and converts it via the Tydra RenderScene
+ * API. Supports per-vertex float normals and texcoords (slot 0) and 8-bit
+ * textures, from files, decoded by Tydra (e.g. inside .usdz) or embedded.
+ * Makes no GL calls: call SceneUploader::Upload() afterwards.
+ *
+ * @note Mesh world transforms are not applied yet (every mesh sits at the
+ * origin), because RenderMesh carries no world matrix.
  */
-class UsdSceneImporter : public ISceneImporter {
+class UsdSceneImporter final : public ISceneImporter {
  public:
-  UsdSceneImporter() = default;
-  ~UsdSceneImporter() noexcept = default;
-
-  UsdSceneImporter(const UsdSceneImporter&) = delete;
-  UsdSceneImporter& operator=(const UsdSceneImporter&) = delete;
-  UsdSceneImporter(UsdSceneImporter&&) noexcept = default;
-  UsdSceneImporter& operator=(UsdSceneImporter&&) noexcept = default;
-
+  /**
+   * @brief Parse a .usd/.usda/.usdc/.usdz file (extension matched
+   * case-insensitively).
+   *
+   * @return Err for unsupported or malformed files, e.g. missing textures,
+   *         attribute counts that differ from the point count, or face-varying
+   *         attributes that could not be converted to per-vertex data.
+   */
   [[nodiscard]] Mgtt::Common::Result<void> Load(Mgtt::Rendering::Scene& scene,
                                                 std::string_view path) override;
 
   void Clear(Mgtt::Rendering::Scene& scene) noexcept override;
-
- private:
-  [[nodiscard]] Mgtt::Common::Result<void> LoadTextures(
-      Mgtt::Rendering::Scene& scene,
-      const tinyusdz::tydra::RenderScene& renderScene);
-
-  void LoadMaterials(Mgtt::Rendering::Scene& scene,
-                     const tinyusdz::tydra::RenderScene& renderScene);
-
-  [[nodiscard]] Mgtt::Common::Result<void> LoadMeshes(
-      Mgtt::Rendering::Scene& scene,
-      const tinyusdz::tydra::RenderScene& renderScene);
 };
 
 }  // namespace Mgtt::Rendering

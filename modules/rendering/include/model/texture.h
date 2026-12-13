@@ -47,56 +47,58 @@
 
 namespace Mgtt::Rendering {
 
+/**
+ * @brief Image metadata plus CPU-side pixel data.
+ *
+ * `pixels` holds tightly packed 8-bit texels (width * height * nrComponents
+ * bytes). It is emptied once the texture is uploaded to the GPU.
+ */
 struct TextureBase {
-  TextureBase() = default;
-  ~TextureBase() = default;
-
   std::string name;
+  // Source file path, or a unique "<scene>#image<N>" key for embedded images.
+  // Also the key of this texture in Scene::textureMap.
   std::string path;
   int32_t width{0};
   int32_t height{0};
   int32_t nrComponents{0};
-  unsigned char* data{nullptr};
-  uint32_t sizeInBytes{0};
+  std::vector<unsigned char> pixels;
 };
 
+/**
+ * @brief A texture image plus its GL texture name.
+ *
+ * Ownership: the entry in Scene::textureMap owns the GL texture and is the
+ * only one that calls Clear(). Copies held by materials are non-owning
+ * references created with Reference(): same id, no pixels.
+ */
 struct Texture : public TextureBase {
-  Texture() = default;
-  ~Texture() = default;
+  /**
+   * @brief Non-owning copy: metadata and GL id, without pixel data.
+   */
+  [[nodiscard]] Texture Reference() const;
 
-  Texture(const Texture&) = default;
-  Texture& operator=(const Texture&) = default;
-
-  Texture(Texture&&) noexcept = default;
-  Texture& operator=(Texture&&) noexcept = default;
-
+  /**
+   * @brief Delete the GL texture. Owner (Scene::textureMap) only.
+   */
   void Clear();
+
   uint32_t id{0};
 };
 
 struct NormalTexture : public Texture {
   NormalTexture() = default;
-  ~NormalTexture() = default;
-  NormalTexture(NormalTexture&&) = default;
-  NormalTexture& operator=(NormalTexture&&) = default;
   NormalTexture(Texture&& texture, float scale);
   float scale{1.0f};
 };
 
 struct EmissiveTexture : public Texture {
   EmissiveTexture() = default;
-  ~EmissiveTexture() = default;
-  EmissiveTexture(EmissiveTexture&&) = default;
-  EmissiveTexture& operator=(EmissiveTexture&&) = default;
   EmissiveTexture(Texture&& texture, const glm::vec3& color);
   glm::vec3 color{0.0f};
 };
 
 struct MetallicRoughnessTexture : public Texture {
   MetallicRoughnessTexture() = default;
-  ~MetallicRoughnessTexture() = default;
-  MetallicRoughnessTexture(MetallicRoughnessTexture&&) = default;
-  MetallicRoughnessTexture& operator=(MetallicRoughnessTexture&&) = default;
   MetallicRoughnessTexture(Texture&& texture, float metallicFactor,
                            float roughnessFactor);
   float metallicFactor{0.0f};
@@ -105,18 +107,12 @@ struct MetallicRoughnessTexture : public Texture {
 
 struct OcclusionTexture : public Texture {
   OcclusionTexture() = default;
-  ~OcclusionTexture() = default;
-  OcclusionTexture(OcclusionTexture&&) = default;
-  OcclusionTexture& operator=(OcclusionTexture&&) = default;
   OcclusionTexture(Texture&& texture, float strength);
   float strength{0.0f};
 };
 
 struct BaseColorTexture : public Texture {
   BaseColorTexture() = default;
-  ~BaseColorTexture() = default;
-  BaseColorTexture(BaseColorTexture&&) = default;
-  BaseColorTexture& operator=(BaseColorTexture&&) = default;
   BaseColorTexture(Texture&& texture, const glm::vec4& color);
   glm::vec4 color{1.0f};
 };
