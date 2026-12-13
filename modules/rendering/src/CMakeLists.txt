@@ -18,7 +18,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-cmake_minimum_required(VERSION 3.10)
+# 3.13 for target_link_options
+cmake_minimum_required(VERSION 3.13)
 
 set(TARGET rendering)
 project(${TARGET})
@@ -39,26 +40,29 @@ set(RENDERING_SRC
     model/texture.cpp
 )
 
-
 add_library(${TARGET} STATIC ${RENDERING_SRC})
 
-target_include_directories(${TARGET} PRIVATE
+target_compile_features(${TARGET} PUBLIC cxx_std_17)
+mgtt_disable_exceptions(${TARGET})
+
+# PUBLIC: the rendering headers include each other and result.h
+target_include_directories(${TARGET} PUBLIC
     ${PROJECT_SOURCE_DIR}/../include
     ${PROJECT_SOURCE_DIR}/../include/model
     ${PROJECT_SOURCE_DIR}/../../common/include
 )
 
 if(BUILD_WEB)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -s WASM=1 -s FULL_ES3=1 \
-        -fwasm-exceptions -s ASSERTIONS=2 -s SAFE_HEAP=1 \
-        -s NO_EXIT_RUNTIME=1 -s TOTAL_MEMORY=1024MB -O3")
-
     set(WEB_THIRD_PARTY_FOLDER ${PROJECT_SOURCE_DIR}/../../../assets/web/third-party)
 
-    target_include_directories(${TARGET} PRIVATE
+    # PUBLIC: glm is used in the public headers, and the tinygltf folder also
+    # provides stb_image.h, which texture-manager.h includes.
+    target_include_directories(${TARGET} PUBLIC
         ${WEB_THIRD_PARTY_FOLDER}/glm
         ${WEB_THIRD_PARTY_FOLDER}/tinygltf
     )
+    # Link-time setting, applied to the executables that use this library.
+    target_link_options(${TARGET} INTERFACE -sFULL_ES3=1)
 
     if(DEFINED TINYUSDZ_INSTALL_PREFIX)
         message(STATUS "TINYUSDZ_INSTALL_PREFIX = ${TINYUSDZ_INSTALL_PREFIX}")
@@ -70,8 +74,9 @@ if(BUILD_WEB)
                 IMPORTED_LOCATION "${TINYUSDZ_INSTALL_PREFIX}/lib/libtinyusdz_static.a"
                 INTERFACE_INCLUDE_DIRECTORIES "${TINYUSDZ_INSTALL_PREFIX}/include/tinyusdz"
             )
-            # PUBLIC so consumers inherit headers and lib transitively
-            target_link_libraries(${TARGET} PUBLIC tinyusdz::tinyusdz_static)
+            # PRIVATE: tinyusdz is only used inside usd-scene-importer.cpp; a
+            # static library still passes it on to the final link.
+            target_link_libraries(${TARGET} PRIVATE tinyusdz::tinyusdz_static)
             message(STATUS "Using tinyusdz pre-built install for web build")
         else()
             message(STATUS "tinyusdz static lib not found at ${TINYUSDZ_INSTALL_PREFIX} — USD support disabled for web build")
@@ -87,23 +92,22 @@ else()
     find_path(TINYGLTF_INCLUDE_DIR "tiny_gltf.h" REQUIRED)
     find_package(tinyusdz CONFIG QUIET)
 
-    target_include_directories(${TARGET} PRIVATE
-        ${Stb_INCLUDE_DIR}
-        ${GLEW_INCLUDE_DIRS}
-        ${TINYGLTF_INCLUDE_DIR}
-    )
+    # stb_image.h is included by texture-manager.h (public);
+    # tiny_gltf.h only by the .cpp files (private).
+    target_include_directories(${TARGET} PUBLIC ${Stb_INCLUDE_DIR})
+    target_include_directories(${TARGET} PRIVATE ${TINYGLTF_INCLUDE_DIR})
 
-    target_link_libraries(${TARGET} PRIVATE
+    # PUBLIC: GL/glew.h and glm appear in the public headers.
+    target_link_libraries(${TARGET} PUBLIC
         OpenGL::GL
         GLEW::GLEW
         glm::glm-header-only
     )
 
     if(tinyusdz_FOUND)
-        # PUBLIC so that consumers of the rendering static lib (e.g. opengl_viewer,
-        # rendering_test) inherit both the tinyusdz headers and the library
-        # transitively, without needing to link tinyusdz::tinyusdz_static themselves.
-        target_link_libraries(${TARGET} PUBLIC tinyusdz::tinyusdz_static)
+        # PRIVATE: tinyusdz is only used inside usd-scene-importer.cpp; a
+        # static library still passes it on to the final link.
+        target_link_libraries(${TARGET} PRIVATE tinyusdz::tinyusdz_static)
         message(STATUS "Using tinyusdz via vcpkg")
     else()
         message(STATUS "tinyusdz not found — USD support disabled")
@@ -111,8 +115,9 @@ else()
 endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_compile_options(${TARGET} PRIVATE
-        --coverage -fprofile-arcs -ftest-coverage)
+    target_compile_options(${TARGET} PRIVATE --coverage)
+    # The gcov runtime is needed when the consuming executable is linked
+    target_link_options(${TARGET} INTERFACE --coverage)
 endif()
 
 install(TARGETS ${TARGET})

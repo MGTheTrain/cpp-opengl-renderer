@@ -27,6 +27,7 @@ project(${TARGET})
 add_library(${TARGET} STATIC glfw-context.cpp glfw-window.cpp)
 
 target_compile_features(${TARGET} PUBLIC cxx_std_17)
+mgtt_disable_exceptions(${TARGET})
 
 # PUBLIC: the window headers include result.h
 target_include_directories(${TARGET} PUBLIC
@@ -36,14 +37,11 @@ target_include_directories(${TARGET} PUBLIC
 
 if(BUILD_WEB)
     # -sKEY=VALUE without a space is one token, so it is safe in target_*
-    # commands. Only settings that matter at compile time belong here.
-    # Link-time settings (WASM, TOTAL_MEMORY, ASSERTIONS, SAFE_HEAP,
-    # NO_EXIT_RUNTIME, ...) are ignored when compiling a static library and
-    # must be set on the final executable instead.
-    # Keep -fwasm-exceptions consistent across all modules while any of them
-    # still throws.
-    target_compile_options(${TARGET} PUBLIC -sUSE_GLFW=3 -fwasm-exceptions)
-    target_link_options(${TARGET} INTERFACE -sUSE_GLFW=3 -fwasm-exceptions)
+    # commands. USE_GLFW provides the GLFW headers at compile time and the
+    # library at link time. Other Emscripten settings (WASM, TOTAL_MEMORY,
+    # ASSERTIONS, ...) are link-time only and belong on the executable.
+    target_compile_options(${TARGET} PUBLIC -sUSE_GLFW=3)
+    target_link_options(${TARGET} INTERFACE -sUSE_GLFW=3)
 else()
     find_package(glfw3 CONFIG REQUIRED)
     target_link_libraries(${TARGET} PUBLIC glfw)
