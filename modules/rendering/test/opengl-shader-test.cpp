@@ -21,223 +21,220 @@
 // SOFTWARE.
 
 #ifdef MGTT_RENDERING_TEST
-#ifdef __EMSCRIPTEN__
-#include <GLES3/gl3.h>
-#else
-#include <GL/glew.h>
-#endif
-#include <GLFW/glfw3.h>
+#include <gl-test-fixture.h>
 #include <gtest/gtest.h>
 #include <opengl-shader.h>
 
+#include <filesystem>
+#include <fstream>
 #include <glm/glm.hpp>
-#include <iostream>
-#include <memory>
+#include <string>
+#include <utility>
 
 namespace Mgtt::Rendering::Test {
 
-class OpenGlShaderTest : public ::testing::Test {
- public:
-  static GLFWwindow* window;
-  static std::unique_ptr<Mgtt::Rendering::OpenGlShader> openGlShader;
+namespace {
 
- protected:
-  void SetUp() override {
-    if (!glfwInit()) {
-      GTEST_SKIP() << "glfwInit failed — skipping GL test";
-    }
+const ShaderPaths kValidPaths{"assets/shader/core/coordinate.vert",
+                              "assets/shader/core/coordinate.frag"};
+const ShaderPaths kMissingPaths{"assets/shader/core/does-not-exist.vert",
+                                "assets/shader/core/does-not-exist.frag"};
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-#ifdef __APPLE__
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-#else
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-#endif
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_SAMPLES, 4);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);  // headless
-
-    window = glfwCreateWindow(800, 600, "test-window", nullptr, nullptr);
-    if (!window) {
-      glfwTerminate();
-      GTEST_SKIP() << "glfwCreateWindow failed — skipping GL test";
-    }
-
-    glfwMakeContextCurrent(window);
-
-    if (glewInit() != GLEW_OK) {
-      glfwDestroyWindow(window);
-      window = nullptr;
-      glfwTerminate();
-      GTEST_SKIP() << "glewInit failed — skipping GL test";
-    }
-  }
-
-  void TearDown() override {
-    if (window) {
-      glfwDestroyWindow(window);
-      window = nullptr;
-      glfwTerminate();
-    }
-  }
-};
-
-GLFWwindow* OpenGlShaderTest::window = nullptr;
-std::unique_ptr<Mgtt::Rendering::OpenGlShader> OpenGlShaderTest::openGlShader =
-    std::make_unique<Mgtt::Rendering::OpenGlShader>();
-
-TEST_F(OpenGlShaderTest, Compile) {
-  RecordProperty("Test Description",
-                 "Compile returns Ok for valid shader source files");
-  RecordProperty("Expected Result", "Result::ok() is true");
-
-  const std::pair<std::string_view, std::string_view> shaderPaths{
-      "assets/shader/core/coordinate.vert",
-      "assets/shader/core/coordinate.frag"};
-
-  const auto result = openGlShader->Compile(shaderPaths);
-  EXPECT_TRUE(result.ok()) << "Compile failed: " << result.error();
+/**
+ * @brief Write shader source to a temp file and return its path.
+ */
+std::string WriteTempShader(const std::string& fileName,
+                            const std::string& source) {
+  const auto kPath =
+      std::filesystem::temp_directory_path() / ("mgtt-test-" + fileName);
+  std::ofstream(kPath) << source;
+  return kPath.string();
 }
 
-TEST_F(OpenGlShaderTest, CompileInvalidPaths) {
-  RecordProperty("Test Description",
-                 "Compile returns Err for non-existent shader files");
-  RecordProperty("Expected Result", "Result::err() is true");
-
-  const std::pair<std::string_view, std::string_view> badPaths{
-      "assets/shader/core/does-not-exist.vert",
-      "assets/shader/core/does-not-exist.frag"};
-
-  const auto result = openGlShader->Compile(badPaths);
-  EXPECT_TRUE(result.err())
-      << "Expected an error for missing shader files but got Ok";
+bool HasSubstr(const std::string& text, const std::string& part) {
+  return text.find(part) != std::string::npos;
 }
 
-TEST_F(OpenGlShaderTest, Use) {
-  RecordProperty("Test Description",
-                 "Use binds the shader program without error");
-  RecordProperty("Expected Result", "GetProgramId() > 0 and Use() succeeds");
+}  // namespace
 
-  // Ensure the shader is compiled before Use() is meaningful.
-  const std::pair<std::string_view, std::string_view> shaderPaths{
-      "assets/shader/core/coordinate.vert",
-      "assets/shader/core/coordinate.frag"};
-  ASSERT_TRUE(openGlShader->Compile(shaderPaths).ok());
+class OpenGlShaderTest : public GlTestFixture {};
 
-  auto result = openGlShader->Use();
-  EXPECT_TRUE(result.ok()) << "Use() failed: " << result.error();
-  openGlShader->SetInt("textureMap", 0);
-  openGlShader->SetMat4("mvp", glm::mat4(1.0f));
+// --- Create -----------------------------------------------------------------
 
-  EXPECT_GT(openGlShader->GetProgramId(), 0u);
+TEST_F(OpenGlShaderTest, DefaultConstructedIsEmpty) {
+  const OpenGlShader kShader;
+  EXPECT_EQ(kShader.GetProgramId(), 0u);
 }
 
-TEST_F(OpenGlShaderTest, Clear) {
-  RecordProperty("Test Description",
-                 "Clear deletes the program and resets the id to 0");
-  RecordProperty("Expected Result", "GetProgramId() == 0 after Clear()");
-
-  openGlShader->Clear();
-  EXPECT_EQ(openGlShader->GetProgramId(), 0u);
-}
-
-TEST_F(OpenGlShaderTest, MoveConstruct) {
-  RecordProperty("Test Description", "Move constructor transfers program id");
-  RecordProperty("Expected Result", "source id is 0, destination id is > 0");
-
-  const std::pair<std::string_view, std::string_view> shaderPaths{
-      "assets/shader/core/coordinate.vert",
-      "assets/shader/core/coordinate.frag"};
-  ASSERT_TRUE(openGlShader->Compile(shaderPaths).ok());
-
-  const uint32_t kOriginalId = openGlShader->GetProgramId();
-  Mgtt::Rendering::OpenGlShader moved(std::move(*openGlShader));
-
-  EXPECT_EQ(openGlShader->GetProgramId(), 0u);
-  EXPECT_EQ(moved.GetProgramId(), kOriginalId);
-}
-
-TEST_F(OpenGlShaderTest, MoveAssign) {
-  RecordProperty("Test Description", "Move assignment transfers program id");
-  RecordProperty("Expected Result", "source id is 0, destination id is > 0");
-
-  const std::pair<std::string_view, std::string_view> shaderPaths{
-      "assets/shader/core/coordinate.vert",
-      "assets/shader/core/coordinate.frag"};
-  ASSERT_TRUE(openGlShader->Compile(shaderPaths).ok());
-
-  const uint32_t kOriginalId = openGlShader->GetProgramId();
-  Mgtt::Rendering::OpenGlShader other;
-  other = std::move(*openGlShader);
-
-  EXPECT_EQ(openGlShader->GetProgramId(), 0u);
-  EXPECT_EQ(other.GetProgramId(), kOriginalId);
-}
-
-TEST_F(OpenGlShaderTest, SetUniforms) {
-  RecordProperty("Test Description", "Set* methods execute without GL errors");
-  RecordProperty("Expected Result", "No assertion failures");
-
-  const std::pair<std::string_view, std::string_view> shaderPaths{
-      "assets/shader/core/coordinate.vert",
-      "assets/shader/core/coordinate.frag"};
-  ASSERT_TRUE(openGlShader->Compile(shaderPaths).ok());
-  auto result = openGlShader->Use();
-  EXPECT_TRUE(result.ok()) << "Use() failed: " << result.error();
-
-  openGlShader->SetBool("unused", true);
-  openGlShader->SetInt("textureMap", 0);
-  openGlShader->SetFloat("unused", 1.0f);
-  openGlShader->SetVec2("unused", glm::vec2(1.0f));
-  openGlShader->SetVec2("unused", 1.0f, 2.0f);
-  openGlShader->SetVec3("unused", glm::vec3(1.0f));
-  openGlShader->SetVec3("unused", 1.0f, 2.0f, 3.0f);
-  openGlShader->SetVec4("unused", glm::vec4(1.0f));
-  openGlShader->SetVec4("unused", 1.0f, 2.0f, 3.0f, 4.0f);
-  openGlShader->SetMat2("unused", glm::mat2(1.0f));
-  openGlShader->SetMat3("unused", glm::mat3(1.0f));
-  openGlShader->SetMat4("mvp", glm::mat4(1.0f));
-
-  EXPECT_GT(openGlShader->GetProgramId(), 0u);
-}
-
-TEST_F(OpenGlShaderTest, CompileEmptyPaths) {
-  RecordProperty("Test Description", "Compile returns Err for empty paths");
-  RecordProperty("Expected Result", "Result::err() is true");
-
-  const std::pair<std::string_view, std::string_view> emptyPaths{"", ""};
-  const auto result = openGlShader->Compile(emptyPaths);
-  EXPECT_TRUE(result.err());
-}
-
-TEST_F(OpenGlShaderTest, ConstructWithValidPaths) {
-  RecordProperty("Test Description",
-                 "Constructor with valid paths compiles the shader");
-  RecordProperty("Expected Result", "GetProgramId() > 0");
-
-  const std::pair<std::string_view, std::string_view> shaderPaths{
-      "assets/shader/core/coordinate.vert",
-      "assets/shader/core/coordinate.frag"};
-
-  auto created = Mgtt::Rendering::OpenGlShader::Create(shaderPaths);
+TEST_F(OpenGlShaderTest, CreateWithValidPathsCompiles) {
+  auto created = OpenGlShader::Create(kValidPaths);
   ASSERT_TRUE(created.ok()) << created.error();
-  auto shader = std::move(created).value();
-  EXPECT_GT(shader.GetProgramId(), 0u);
+  EXPECT_GT(created.value().GetProgramId(), 0u);
+  EXPECT_EQ(TakeGlError(), static_cast<GLenum>(GL_NO_ERROR));
 }
 
-TEST_F(OpenGlShaderTest, ConstructWithInvalidPaths) {
-  RecordProperty("Test Description",
-                 "Constructor with invalid paths results in id == 0");
-  RecordProperty("Expected Result", "GetProgramId() == 0 or exception thrown");
-
-  const std::pair<std::string_view, std::string_view> badPaths{
-      "assets/shader/core/does-not-exist.vert",
-      "assets/shader/core/does-not-exist.frag"};
-
-  auto created = Mgtt::Rendering::OpenGlShader::Create(badPaths);
+TEST_F(OpenGlShaderTest, CreateWithMissingFileNamesTheFile) {
+  auto created = OpenGlShader::Create(kMissingPaths);
   ASSERT_TRUE(created.err());
-  EXPECT_FALSE(created.error().empty());
+  EXPECT_TRUE(HasSubstr(created.error(), "does-not-exist.vert"))
+      << created.error();
+}
+
+TEST_F(OpenGlShaderTest, CreateWithEmptyPathsReturnsErr) {
+  EXPECT_TRUE(OpenGlShader::Create({"", kValidPaths.second}).err());
+  EXPECT_TRUE(OpenGlShader::Create({kValidPaths.first, ""}).err());
+}
+
+TEST_F(OpenGlShaderTest, CreateWithEmptyFileReturnsErr) {
+  const std::string kEmpty = WriteTempShader("empty.vert", "");
+  auto created = OpenGlShader::Create({kEmpty, kValidPaths.second});
+  ASSERT_TRUE(created.err());
+  EXPECT_TRUE(HasSubstr(created.error(), "empty")) << created.error();
+}
+
+TEST_F(OpenGlShaderTest, CreateWithSyntaxErrorReportsStageAndFile) {
+  const std::string kBroken = WriteTempShader(
+      "broken.vert", "#version 330 core\nvoid main() { not valid glsl }\n");
+  auto created = OpenGlShader::Create({kBroken, kValidPaths.second});
+  ASSERT_TRUE(created.err());
+  EXPECT_TRUE(HasSubstr(created.error(), "Vertex shader compilation failed"))
+      << created.error();
+  EXPECT_TRUE(HasSubstr(created.error(), kBroken)) << created.error();
+}
+
+TEST_F(OpenGlShaderTest, CreateWithLinkErrorReturnsErr) {
+  // Compiles, but a stage without main() can never link.
+  const std::string kNoMain = WriteTempShader(
+      "no-main.frag",
+      "#version 330 core\nout vec4 color;\nvoid notMain() { color = "
+      "vec4(1.0); }\n");
+  auto created = OpenGlShader::Create({kValidPaths.first, kNoMain});
+  ASSERT_TRUE(created.err());
+  EXPECT_TRUE(HasSubstr(created.error(), kNoMain)) << created.error();
+}
+
+// --- Compile (recompile / hot reload)
+// -----------------------------------------
+
+TEST_F(OpenGlShaderTest, FailedRecompileKeepsPreviousProgram) {
+  auto created = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  OpenGlShader shader = std::move(created).value();
+  const uint32_t kId = shader.GetProgramId();
+
+  EXPECT_TRUE(shader.Compile(kMissingPaths).err());
+  EXPECT_EQ(shader.GetProgramId(), kId);
+  EXPECT_EQ(glIsProgram(kId), GL_TRUE);
+}
+
+TEST_F(OpenGlShaderTest, SuccessfulRecompileReplacesProgram) {
+  auto created = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  OpenGlShader shader = std::move(created).value();
+  const uint32_t kOldId = shader.GetProgramId();
+
+  ASSERT_TRUE(shader.Compile(kValidPaths).ok());
+  EXPECT_GT(shader.GetProgramId(), 0u);
+  EXPECT_EQ(glIsProgram(kOldId), GL_FALSE);  // old program was deleted
+}
+
+// --- Use & uniforms
+// -----------------------------------------------------------
+
+TEST_F(OpenGlShaderTest, UseOnEmptyShaderReturnsErr) {
+  const OpenGlShader kShader;
+  EXPECT_TRUE(kShader.Use().err());
+}
+
+TEST_F(OpenGlShaderTest, UseBindsProgram) {
+  auto created = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+
+  ASSERT_TRUE(created.value().Use().ok());
+  GLint current = 0;
+  glGetIntegerv(GL_CURRENT_PROGRAM, &current);
+  EXPECT_EQ(static_cast<uint32_t>(current), created.value().GetProgramId());
+  glUseProgram(0);
+}
+
+TEST_F(OpenGlShaderTest, SetUniformsRaiseNoGlError) {
+  auto created = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  const OpenGlShader& shader = created.value();
+  ASSERT_TRUE(shader.Use().ok());
+
+  // Unknown names resolve to location -1, which GL silently ignores.
+  shader.SetBool("unused", true);
+  shader.SetInt("textureMap", 0);
+  shader.SetFloat("unused", 1.0f);
+  shader.SetVec2("unused", glm::vec2(1.0f));
+  shader.SetVec2("unused", 1.0f, 2.0f);
+  shader.SetVec3("unused", glm::vec3(1.0f));
+  shader.SetVec3("unused", 1.0f, 2.0f, 3.0f);
+  shader.SetVec4("unused", glm::vec4(1.0f));
+  shader.SetVec4("unused", 1.0f, 2.0f, 3.0f, 4.0f);
+  shader.SetMat2("unused", glm::mat2(1.0f));
+  shader.SetMat3("unused", glm::mat3(1.0f));
+  shader.SetMat4("mvp", glm::mat4(1.0f));
+
+  EXPECT_EQ(TakeGlError(), static_cast<GLenum>(GL_NO_ERROR));
+  glUseProgram(0);
+}
+
+// --- Clear & ownership
+// --------------------------------------------------------
+
+TEST_F(OpenGlShaderTest, ClearDeletesProgramAndIsIdempotent) {
+  auto created = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  OpenGlShader shader = std::move(created).value();
+  const uint32_t kId = shader.GetProgramId();
+
+  shader.Clear();
+  EXPECT_EQ(shader.GetProgramId(), 0u);
+  EXPECT_EQ(glIsProgram(kId), GL_FALSE);
+
+  shader.Clear();  // second Clear is a no-op
+  EXPECT_EQ(TakeGlError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
+TEST_F(OpenGlShaderTest, MoveConstructTransfersProgram) {
+  auto created = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  OpenGlShader source = std::move(created).value();
+  const uint32_t kId = source.GetProgramId();
+
+  OpenGlShader moved(std::move(source));
+  EXPECT_EQ(moved.GetProgramId(), kId);
+  EXPECT_EQ(source.GetProgramId(), 0u);  // NOLINT(bugprone-use-after-move)
+}
+
+TEST_F(OpenGlShaderTest, MoveAssignReleasesPreviousProgram) {
+  auto first = OpenGlShader::Create(kValidPaths);
+  auto second = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(first.ok()) << first.error();
+  ASSERT_TRUE(second.ok()) << second.error();
+  OpenGlShader target = std::move(first).value();
+  OpenGlShader source = std::move(second).value();
+  const uint32_t kTargetOldId = target.GetProgramId();
+  const uint32_t kSourceId = source.GetProgramId();
+
+  target = std::move(source);
+  EXPECT_EQ(target.GetProgramId(), kSourceId);
+  EXPECT_EQ(source.GetProgramId(), 0u);  // NOLINT(bugprone-use-after-move)
+  EXPECT_EQ(glIsProgram(kTargetOldId), GL_FALSE);
+}
+
+TEST_F(OpenGlShaderTest, SelfMoveAssignKeepsProgram) {
+  auto created = OpenGlShader::Create(kValidPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  OpenGlShader shader = std::move(created).value();
+  const uint32_t kId = shader.GetProgramId();
+
+  OpenGlShader& alias = shader;
+  shader = std::move(alias);
+  EXPECT_EQ(shader.GetProgramId(), kId);
+  EXPECT_EQ(glIsProgram(kId), GL_TRUE);
 }
 
 }  // namespace Mgtt::Rendering::Test
