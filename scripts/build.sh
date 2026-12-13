@@ -10,7 +10,7 @@ RevisionNumber=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -CMakeToolchainFile)
-      CMakeToolchainFile="$2"
+      # Kept for backwards compatibility; CMakePresets.json defines the toolchain.
       shift 2
       ;;
     -RunTests)
@@ -30,7 +30,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: $0 [-CMakeToolchainFile <path>] [-WebBuild] [-RunTests] [-Release] [-RevisionNumber <rev>] [-h|--help]"
+      echo "Usage: $0 [-WebBuild] [-RunTests] [-Release] [-RevisionNumber <rev>] [-h|--help]"
       exit 0
       ;;
     *)
@@ -52,30 +52,16 @@ if [ -n "$RevisionNumber" ]; then
 fi
 
 if [[ "$NoWebBuild" == true ]]; then
-  if [ -z "${CMakeToolchainFile:-}" ]; then
-    read -p "Enter the path to CMakeToolchainFile: " CMakeToolchainFile
-  fi
+  Preset=$([ "$BuildType" = "Release" ] && echo release || echo debug)
+  BuildTests=$([ "$NoTests" = false ] && echo ON || echo OFF)
+
+  echo -e "$BLUE INFO: $NC Configuring preset '${Preset}' (tests: ${BuildTests})"
+  cmake --preset "${Preset}" -DBUILD_TEST="${BuildTests}" ${REVISION_ARG}
+  cmake --build --preset "${Preset}" --parallel
 
   if [ "$NoTests" = false ]; then
-    echo -e "$BLUE INFO: $NC Configuring combined test + app build (${BuildType})"
-    cmake -B build \
-      -DBUILD_LIB=ON -DBUILD_TEST=ON -DBUILD_APP=ON -DBUILD_PACKAGE=ON \
-      -DCMAKE_BUILD_TYPE="${BuildType}" \
-      -DCMAKE_TOOLCHAIN_FILE="$CMakeToolchainFile" \
-      ${REVISION_ARG} \
-      .
-    cmake --build build --parallel --config "${BuildType}"
     echo -e "$BLUE INFO: $NC Running tests"
-    ctest --test-dir build -C "${BuildType}" --output-on-failure
-  else
-    echo -e "$BLUE INFO: $NC Configuring app-only build (${BuildType})"
-    cmake -B build \
-      -DBUILD_LIB=ON -DBUILD_TEST=OFF -DBUILD_APP=ON -DBUILD_PACKAGE=ON \
-      -DCMAKE_BUILD_TYPE="${BuildType}" \
-      -DCMAKE_TOOLCHAIN_FILE="$CMakeToolchainFile" \
-      ${REVISION_ARG} \
-      .
-    cmake --build build --parallel --config "${BuildType}"
+    ctest --preset "${Preset}"
   fi
 
   echo -e "$BLUE INFO: $NC Build (${BuildType}) complete"
@@ -117,13 +103,13 @@ else
   fi
 
   echo -e "$BLUE INFO: $NC Configuring web build (${BuildType})"
-  emcmake cmake -B build \
+  emcmake cmake -B build/web \
     -DBUILD_LIB=ON -DBUILD_TEST=OFF -DBUILD_APP=ON -DBUILD_PACKAGE=ON -DBUILD_WEB=ON \
     -DCMAKE_BUILD_TYPE="${BuildType}" \
     -DTINYUSDZ_INSTALL_PREFIX="${TINYUSDZ_INSTALL}" \
     ${REVISION_ARG} \
     .
-  cmake --build build --parallel
+  cmake --build build/web --parallel
   echo -e "$BLUE INFO: $NC Web build (${BuildType}) complete"
 fi
 

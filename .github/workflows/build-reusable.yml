@@ -30,13 +30,13 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y \
-          build-essential cmake \
+          build-essential cmake xvfb \
           libxmu-dev libxi-dev libgl-dev \
           libxinerama-dev libxcursor-dev xorg-dev \
           libglu1-mesa-dev pkg-config \
           autoconf autoconf-archive automake libtool libltdl-dev
 
-    - name: Cache vcpkg installed (build)
+    - name: Cache vcpkg installed
       uses: actions/cache@v4
       with:
         path: ${{ github.workspace }}/build/vcpkg_installed
@@ -44,36 +44,22 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-vcpkg-installed-build-
 
-    - name: Cache vcpkg installed (build-test)
-      uses: actions/cache@v4
-      with:
-        path: ${{ github.workspace }}/build-test/vcpkg_installed
-        key: ${{ runner.os }}-vcpkg-installed-build-test-${{ hashFiles('**/vcpkg.json') }}
-        restore-keys: |
-          ${{ runner.os }}-vcpkg-installed-build-test-
-
-    - name: Install dependencies for test executables requiring a graphical environment
-      run: sudo apt-get install -y xvfb
-
     - name: Build and Test on Linux
+      env:
+        RUN_TESTS: ${{ inputs.run_tests }}
+        REVISION: ${{ inputs.revision_number }}
       run: |
-        Xvfb :99 &
-        export DISPLAY=:99
-        FLAGS="-CMakeToolchainFile ./third-party/vcpkg/scripts/buildsystems/vcpkg.cmake -Release"
-        if [ "${{ inputs.run_tests }}" = "true" ]; then
-          FLAGS="$FLAGS -RunTests"
-        fi
-        if [ -n "${{ inputs.revision_number }}" ]; then
-          FLAGS="$FLAGS -RevisionNumber ${{ inputs.revision_number }}"
-        fi
-        ./build.sh $FLAGS
+        FLAGS=(-Release)
+        if [ "$RUN_TESTS" = "true" ]; then FLAGS+=(-RunTests); fi
+        if [ -n "$REVISION" ]; then FLAGS+=(-RevisionNumber "$REVISION"); fi
+        xvfb-run -a ./build.sh "${FLAGS[@]}"
       working-directory: ./scripts/
 
     - name: Create Linux packages
       if: ${{ inputs.upload_packages }}
       run: |
-        cpack --config build/CPackConfig.cmake -G ZIP
-        cpack --config build/CPackConfig.cmake -G DEB
+        cpack --config build/release/CPackConfig.cmake -G ZIP
+        cpack --config build/release/CPackConfig.cmake -G DEB
 
     - name: Upload Linux packages
       if: ${{ inputs.upload_packages }}
@@ -92,9 +78,6 @@ jobs:
     - name: Checkout vcpkg submodule
       run: git submodule update --init third-party/vcpkg
 
-    - name: Install third-party choco dependencies
-      run: choco install cmake
-
     - name: Cache vcpkg installed
       uses: actions/cache@v4
       with:
@@ -105,21 +88,18 @@ jobs:
 
     - name: Build on Windows
       shell: pwsh
+      env:
+        REVISION: ${{ inputs.revision_number }}
       run: |
-        $params = @{
-          CMakeToolchainFile = ".\third-party\vcpkg\scripts\buildsystems\vcpkg.cmake"
-          Release = $true
-        }
-        if ("${{ inputs.revision_number }}") {
-          $params["RevisionNumber"] = "${{ inputs.revision_number }}"
-        }
+        $params = @{ Release = $true }
+        if ($env:REVISION) { $params["RevisionNumber"] = $env:REVISION }
         .\build.ps1 @params
       working-directory: .\scripts\
 
     - name: Create Windows packages
       if: ${{ inputs.upload_packages }}
       shell: pwsh
-      run: cpack --config build/CPackConfig.cmake -G ZIP
+      run: cpack --config build/release/CPackConfig.cmake -C Release -G ZIP
 
     - name: Upload Windows packages
       if: ${{ inputs.upload_packages }}
@@ -139,7 +119,7 @@ jobs:
       run: git submodule update --init third-party/vcpkg
 
     - name: Install third-party brew dependencies
-      run: brew install pkg-config cmake
+      run: brew install pkg-config
 
     - name: Cache vcpkg installed
       uses: actions/cache@v4
@@ -150,17 +130,17 @@ jobs:
           ${{ runner.os }}-vcpkg-installed-
 
     - name: Build on macOS
+      env:
+        REVISION: ${{ inputs.revision_number }}
       run: |
-        FLAGS="-CMakeToolchainFile ./third-party/vcpkg/scripts/buildsystems/vcpkg.cmake -Release"
-        if [ -n "${{ inputs.revision_number }}" ]; then
-          FLAGS="$FLAGS -RevisionNumber ${{ inputs.revision_number }}"
-        fi
-        ./build.sh $FLAGS
+        FLAGS=(-Release)
+        if [ -n "$REVISION" ]; then FLAGS+=(-RevisionNumber "$REVISION"); fi
+        ./build.sh "${FLAGS[@]}"
       working-directory: ./scripts/
 
     - name: Create macOS packages
       if: ${{ inputs.upload_packages }}
-      run: cpack --config build/CPackConfig.cmake -G ZIP
+      run: cpack --config build/release/CPackConfig.cmake -G ZIP
 
     - name: Upload macOS packages
       if: ${{ inputs.upload_packages }}
@@ -197,21 +177,21 @@ jobs:
       uses: actions/cache@v4
       with:
         path: assets/web/third-party/tinyusdz-install
-        key: ${{ runner.os }}-tinyusdz-wasm-${{ hashFiles('assets/web/third-party/tinyusdz/CMakeLists.txt') }}
+        key: ${{ runner.os }}-tinyusdz-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('assets/web/third-party/tinyusdz/CMakeLists.txt', 'scripts/build.sh') }}
 
     - name: Build for web
+      env:
+        REVISION: ${{ inputs.revision_number }}
       run: |
         source /tmp/emsdk/emsdk_env.sh
-        FLAGS="-WebBuild"
-        if [ -n "${{ inputs.revision_number }}" ]; then
-          FLAGS="$FLAGS -RevisionNumber ${{ inputs.revision_number }}"
-        fi
-        ./build.sh $FLAGS
+        FLAGS=(-WebBuild -Release)
+        if [ -n "$REVISION" ]; then FLAGS+=(-RevisionNumber "$REVISION"); fi
+        ./build.sh "${FLAGS[@]}"
       working-directory: ./scripts/
 
     - name: Create web package
       if: ${{ inputs.upload_packages }}
-      run: cpack --config build/CPackConfig.cmake -G ZIP
+      run: cpack --config build/web/CPackConfig.cmake -G ZIP
 
     - name: Upload web package
       if: ${{ inputs.upload_packages }}
