@@ -16,7 +16,7 @@ jobs:
       - name: Install pre-commit
         run: pip install pre-commit
       - name: Run pre-commit
-        run: pre-commit run --all-files --show-diff-on-failure
+        run: make lint
 
   clang-tidy:
     name: Run clang-tidy
@@ -41,12 +41,8 @@ jobs:
           key: ${{ runner.os }}-vcpkg-installed-${{ hashFiles('**/vcpkg.json') }}
           restore-keys: |
             ${{ runner.os }}-vcpkg-installed-
-      - name: Generate compilation database
-        run: cmake --preset tidy
       - name: Run clang-tidy
-        run: |
-          find modules apps -name '*.cpp' -not -path '*/test/*' -print0 \
-            | xargs -0 -P"$(nproc)" clang-tidy -p build/tidy --config-file=.clang-tidy
+        run: make tidy
 
   sonar:
     name: SonarCloud analysis
@@ -86,7 +82,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: ./scripts/sonar-scan.sh
+        run: make sonar
 
   asan:
     name: Address + UB Sanitizer
@@ -111,9 +107,5 @@ jobs:
           key: ${{ runner.os }}-vcpkg-installed-${{ hashFiles('**/vcpkg.json') }}
           restore-keys: |
             ${{ runner.os }}-vcpkg-installed-
-      - name: Build with ASan/UBSan
-        run: |
-          cmake --preset asan
-          cmake --build --preset asan --parallel
-      - name: Run tests with ASan/UBSan
-        run: xvfb-run -a ctest --preset asan
+      - name: Build and test with ASan/UBSan
+        run: make asan

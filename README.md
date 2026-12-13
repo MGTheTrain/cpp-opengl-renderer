@@ -12,9 +12,9 @@ A cross-platform C++ OpenGL renderer supporting glTF and USD scene loading with 
 - [x] Image-based lighting (IBL) with equirectangular HDR environment maps
 - [x] ImGui settings panel (sliders, checkboxes, native file dialog for scene selection)
 - [x] GoogleTest coverage for module structs and classes
-- [x] CMake + vcpkg cross-platform build system with CMake presets
+- [x] CMake + vcpkg cross-platform build system with CMake presets and a Makefile entry point
 - [x] CI workflows for cross-platform compilation and continuous testing with versioned packages
-- [x] CPack packaging for Linux (DEB, TGZ, ZIP), macOS (TGZ, ZIP), Windows (ZIP) and Web (TGZ)
+- [x] CPack packaging for Linux (DEB, TGZ, ZIP), macOS (TGZ, ZIP), Windows (ZIP) and Web (ZIP)
 - [x] Web port via Emscripten
 - [ ] PBR fragment shader with switchable `fragmentColor` for inspecting intermediate outputs *(optional)*
 - [x] USD scene loading *(optional)*
@@ -24,7 +24,8 @@ A cross-platform C++ OpenGL renderer supporting glTF and USD scene loading with 
 ## Prerequisites
 
 - CMake ≥ 3.25 (for `CMakePresets.json`; the project itself requires ≥ 3.13)
-- vcpkg (bootstrapped via the `third-party/vcpkg` submodule): `git submodule update --init third-party/vcpkg`
+- GNU Make on macOS / Linux (preinstalled with Xcode Command Line Tools / `build-essential`)
+- vcpkg via the `third-party/vcpkg` submodule: `make bootstrap`
 - For glTF sample scenes: `git submodule update --init assets/scenes/glTF-Sample-Models`
 - For web builds: [Emscripten SDK](https://github.com/emscripten-core/emsdk) 4.0.20 (pinned, see `.devcontainer/scripts/install-dependencies.sh`)
 
@@ -38,12 +39,30 @@ failures locally. `.devcontainer/debian12-devel` is available for general develo
 > `third-party/vcpkg/vcpkg` and `build/`) is shared with the container. The vcpkg
 > executable and the CMake caches are platform-specific, so after switching run:
 > ```sh
-> third-party/vcpkg/bootstrap-vcpkg.sh -disableMetrics
-> rm -rf build/<preset>
+> make bootstrap
+> make clean
 > ```
 > Symptom if you forget: `vcpkg install failed` followed by "CMAKE_C_COMPILER not set".
 
 ## Getting Started
+
+### Make (macOS / Linux)
+
+The `Makefile` is the single entry point used locally and in CI. It wraps the CMake presets
+and the scripts in `scripts/`. Run `make help` for all targets.
+
+```sh
+make bootstrap                    # init + bootstrap vcpkg (once, and after host/container switch)
+make debug                        # debug build + tests
+make release                      # release build
+make test PRESET=release          # build + tests for any preset
+make package                      # release packages into packages/
+make package REVISION=alpha-1     # versioned package suffix
+make clean                        # remove preset build dirs (keeps vcpkg_installed)
+```
+
+On headless Linux (CI, devcontainer) the test targets run under `xvfb-run` automatically.
+Without a display and without Xvfb, the GL tests are skipped, not run.
 
 ### CMake presets (all platforms)
 
@@ -57,45 +76,27 @@ Builds go to `build/<preset>/`; vcpkg dependencies are shared in `build/vcpkg_in
 | `coverage` | Tests with coverage instrumentation (Linux) |
 | `asan` | Tests with AddressSanitizer + UBSan (Linux) |
 
+Without Make, the presets can be used directly:
+
 ```sh
 cmake --preset debug   && cmake --build --preset debug   && ctest --preset debug
 cmake --preset release && cmake --build --preset release && ctest --preset release
 ```
 
-On headless Linux (e.g. the devcontainer), run tests with `xvfb-run -a ctest --preset <name>`;
-without a display the GL tests are skipped, not run.
-
 Versioned package suffix: `cmake --preset release -DREVISION_NUMBER=alpha-1`
 
-### macOS / Linux via script
-
-`scripts/build.sh` wraps the presets and adds the web build:
+### Web build
 
 ```sh
-cd scripts/
-./build.sh -Release                              # release preset
-./build.sh -RunTests                             # debug preset + tests
-xvfb-run -a ./build.sh -RunTests                 # headless Linux
-./build.sh -Release -RevisionNumber alpha-1      # versioned package suffix
-```
-
-**Web build:**
-```sh
-cd scripts/
 source <path-to-emsdk>/emsdk_env.sh
-./build.sh -WebBuild            # add -Release for an optimized build
+make web                          # Emscripten release build into build/web
+make web-package                  # package an existing web build into packages/
 # Copy build artifacts (.js, .wasm, .data) from build/web to assets/web/html-js-wasm
 # Start the nginx dev container in .devcontainer/nginx, copy artifacts to /usr/share/nginx/html
 # Open http://localhost:8090/rotating_textured_cube.html or http://localhost:8090/opengl_viewer.html
 ```
 
-**Packaging:**
-```sh
-cpack --config build/release/CPackConfig.cmake -G DEB   # Linux
-cpack --config build/release/CPackConfig.cmake -G TGZ   # Linux / macOS
-cpack --config build/release/CPackConfig.cmake -G ZIP   # Linux / macOS
-cpack --config build/web/CPackConfig.cmake -G TGZ       # Web
-```
+`make web` calls `scripts/build.sh -WebBuild -Release`, which also pre-builds tinyusdz for Emscripten.
 
 ### Windows
 
@@ -116,43 +117,38 @@ cd scripts\
 
 ## Code Quality
 
-All checks below run automatically in CI on every pull request and push to main.
+All checks below run automatically in CI on every pull request and push to main, via the same Make targets.
 
 **pre-commit** (formatting and linting, no build required). clang-format uses `.clang-format`
 (Google style), so editors and the hook agree:
 ```sh
 pip install pre-commit
 pre-commit install          # run the hooks on every commit
-pre-commit run --all-files
+make lint                   # all hooks on all files
 ```
 
 **clang-tidy** (static analysis). Run it in the Ubuntu devcontainer to get the same clang-tidy version as CI:
 ```sh
-cmake --preset tidy
+make tidy                   # all non-test sources
 
-# All files
-find modules apps -name '*.cpp' -not -path '*/test/*' \
-  | xargs -P"$(nproc)" clang-tidy -p build/tidy --config-file=.clang-tidy
-
-# Changed files only (faster during development)
+# Changed files only (faster during development, after `make configure PRESET=tidy`)
 git diff --name-only HEAD | grep '\.cpp$' | grep -v '/test/' \
   | xargs clang-tidy -p build/tidy --config-file=.clang-tidy
 ```
 
 **ASan + UBSan** (memory errors, leaks and undefined behavior in the test binaries, Linux):
 ```sh
-cmake --preset asan && cmake --build --preset asan
-xvfb-run -a ctest --preset asan
+make asan
 ```
 Known third-party leaks (Xlib/Mesa allocations at GLFW startup) are suppressed via `asan-suppressions.txt`.
 
-**SonarCloud** (semantic and security analysis, coverage and quality gate). The same script runs in CI.
+**SonarCloud** (semantic and security analysis, coverage and quality gate).
 Coverage is only instrumented on Linux, so run it in the devcontainer:
 ```sh
 export SONAR_TOKEN=<your-token>
-./scripts/sonar-scan.sh     # needs sonar-scanner, gcovr and (headless) xvfb
+make sonar                  # needs sonar-scanner, gcovr and (headless) xvfb
 ```
-The script fails if the SonarCloud quality gate fails. Results: [sonarcloud.io](https://sonarcloud.io/project/overview?id=MGTheTrain_cpp-opengl-renderer).
+Fails if the SonarCloud quality gate fails. Results: [sonarcloud.io](https://sonarcloud.io/project/overview?id=MGTheTrain_cpp-opengl-renderer).
 
 **CodeQL** (security analysis): results are published to the GitHub Security tab.
 
@@ -162,8 +158,7 @@ The script fails if the SonarCloud quality gate fails. Results: [sonarcloud.io](
 brew install doxygen graphviz           # macOS
 sudo apt-get install doxygen graphviz   # Linux
 
-# Generate from repo root
-doxygen Doxyfile
+make docs
 
 # Open in browser
 open docs/doxygen/html/index.html       # macOS
