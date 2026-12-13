@@ -19,9 +19,26 @@
 # SOFTWARE.
 
 cmake_minimum_required(VERSION 3.13)
-set(TARGET cpp-opengl-renderer)
-project(${TARGET})
+
+# Single source of truth for the version: the `version` file. Read before
+# project() so project(VERSION) sets PROJECT_VERSION{,_MAJOR,_MINOR,_PATCH}.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/version" MGTT_VERSION_FILE)
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" MGTT_VERSION "${MGTT_VERSION_FILE}")
+if(NOT MGTT_VERSION)
+    message(FATAL_ERROR "No MAJOR.MINOR.PATCH version in 'version': '${MGTT_VERSION_FILE}'")
+endif()
+
+project(cpp-opengl-renderer VERSION ${MGTT_VERSION} LANGUAGES C CXX)
+
+# Re-run configure when the version file changes.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/version")
+
+# Defaults for every target, including third-party code; our own targets
+# additionally request cxx_std_17 via target_compile_features.
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(BUILD_LIB "Compile module source files for static libraries" ON)
 option(BUILD_TEST "Compile source files for test executable and link compiled libraries" ON)
@@ -29,10 +46,10 @@ option(BUILD_APP "Compile source file of main executable and link compiled libra
 option(BUILD_PACKAGE "Build the package" OFF)
 option(BUILD_WEB "Compile to js and wasm" OFF)
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+include(CustomFunctions)
 
 if(BUILD_TEST)
-    include(CTest)
     enable_testing()
 endif()
 
@@ -40,33 +57,17 @@ add_subdirectory(modules)
 add_subdirectory(apps)
 
 if(BUILD_PACKAGE)
-    list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
-    include(CustomFunctions)
+    set(PACKAGE_NAME "${PROJECT_NAME}")
+    set(PACKAGING_INSTALL_PREFIX "/opt/mgtt/${PROJECT_NAME}")
 
-    set(PACKAGE_NAME "cpp-opengl-renderer")
-    set(PACKAGING_INSTALL_PREFIX "/opt/mgtt/cpp-opengl-renderer")
-
-    set(file_path "version")
-    file(READ "${file_path}" file_content)
-    string(STRIP "${file_content}" file_content)
-    split_version_string(${file_content})
-
-    message("VERSION from file: ${file_content}")
-    message("MAJOR: ${CMAKE_PROJECT_VERSION_MAJOR}")
-    message("MINOR: ${CMAKE_PROJECT_VERSION_MINOR}")
-    message("PATCH: ${CMAKE_PROJECT_VERSION_PATCH}")
-
-    # Safer check. Guards against empty string passed from CI
-    if(DEFINED REVISION_NUMBER AND NOT REVISION_NUMBER STREQUAL "")
-        set(CMAKE_PROJECT_VERSION_TWEAK "-${REVISION_NUMBER}")
-    else()
-        set(CMAKE_PROJECT_VERSION_TWEAK "")
+    # Optional CI revision appended as a suffix (1.2.3-42). Not a CMake
+    # "tweak": that is a numeric fourth component (1.2.3.42).
+    set(REVISION_NUMBER "" CACHE STRING "Package revision appended to the version (CI)")
+    set(MGTT_PACKAGE_VERSION "${PROJECT_VERSION}")
+    if(NOT REVISION_NUMBER STREQUAL "")
+        string(APPEND MGTT_PACKAGE_VERSION "-${REVISION_NUMBER}")
     endif()
-    message("CMAKE_PROJECT_VERSION_TWEAK: ${CMAKE_PROJECT_VERSION_TWEAK}")
-
-    set(PROJECT_VERSION
-        "${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}.${CMAKE_PROJECT_VERSION_PATCH}${CMAKE_PROJECT_VERSION_TWEAK}"
-        CACHE STRING "The version of the package" FORCE)
+    message(STATUS "Package version: ${MGTT_PACKAGE_VERSION}")
 
     include(Packing)
 endif()
