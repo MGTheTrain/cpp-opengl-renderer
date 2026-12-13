@@ -30,6 +30,7 @@
 
 #include <aabb.h>
 #include <opengl-shader.h>
+#include <result.h>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -124,6 +125,22 @@ struct BaseColorTexture : public Texture {
  * @brief Container for managing rendering-related textures and IBL resources.
  */
 struct RenderTexturesContainer {
+  /**
+   * @brief Compile the three IBL shaders and return a ready container.
+   *
+   * Requires a current GL context. If one shader fails, the ones already
+   * compiled are released.
+   *
+   * @return Err prefixed with the name of the shader that failed.
+   */
+  [[nodiscard]] static Mgtt::Common::Result<RenderTexturesContainer> Create(
+      const ShaderPaths& eq2CubeMapShaderPaths,
+      const ShaderPaths& brdfLutShaderPaths,
+      const ShaderPaths& envMapShaderPaths);
+
+  /**
+   * @brief Empty container without compiled shaders.
+   */
   RenderTexturesContainer() = default;
   ~RenderTexturesContainer() noexcept;
 
@@ -131,24 +148,6 @@ struct RenderTexturesContainer {
   RenderTexturesContainer& operator=(const RenderTexturesContainer&) = delete;
   RenderTexturesContainer(RenderTexturesContainer&&) noexcept;
   RenderTexturesContainer& operator=(RenderTexturesContainer&&) noexcept;
-
-  /**
-   * @brief Construct and immediately compile shaders from std::string paths.
-   */
-  RenderTexturesContainer(
-      const std::pair<std::string, std::string>& eq2CubeMapShaderPaths,
-      const std::pair<std::string, std::string>& brdfLutShaderPaths,
-      const std::pair<std::string, std::string>& envMapShaderPaths);
-
-  /**
-   * @brief Construct and immediately compile shaders from string_view paths.
-   *        Delegates to the std::string overload.
-   */
-  RenderTexturesContainer(
-      const std::pair<std::string_view, std::string_view>&
-          eq2CubeMapShaderPaths,
-      const std::pair<std::string_view, std::string_view>& brdfLutShaderPaths,
-      const std::pair<std::string_view, std::string_view>& envMapShaderPaths);
 
   /**
    * @brief Release all GL resources.

@@ -220,7 +220,9 @@ TEST_F(OpenGlShaderTest, ConstructWithValidPaths) {
       "assets/shader/core/coordinate.vert",
       "assets/shader/core/coordinate.frag"};
 
-  Mgtt::Rendering::OpenGlShader shader(shaderPaths);
+  auto created = Mgtt::Rendering::OpenGlShader::Create(shaderPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  auto shader = std::move(created).value();
   EXPECT_GT(shader.GetProgramId(), 0u);
 }
 
@@ -233,18 +235,9 @@ TEST_F(OpenGlShaderTest, ConstructWithInvalidPaths) {
       "assets/shader/core/does-not-exist.vert",
       "assets/shader/core/does-not-exist.frag"};
 
-  try {
-    Mgtt::Rendering::OpenGlShader shader(badPaths);
-    // If we reach here, the constructor did not throw, so the program id should
-    // be 0
-    EXPECT_EQ(shader.GetProgramId(), 0u);
-  } catch (const std::runtime_error& e) {
-    // Constructor threw as expected; test passes
-    SUCCEED() << "Constructor threw exception as expected: " << e.what();
-  } catch (...) {
-    // Unexpected exception type
-    FAIL() << "Constructor threw unexpected exception type";
-  }
+  auto created = Mgtt::Rendering::OpenGlShader::Create(badPaths);
+  ASSERT_TRUE(created.err());
+  EXPECT_FALSE(created.error().empty());
 }
 
 }  // namespace Mgtt::Rendering::Test

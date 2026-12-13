@@ -22,15 +22,96 @@
 
 #include <opengl-shader.h>
 
+#include <cassert>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <string>
+#include <utility>
 
 namespace Mgtt::Rendering {
 
-OpenGlShader::OpenGlShader(
-    const std::pair<std::string_view, std::string_view>& shaderPaths) {
-  if (auto result = Compile(shaderPaths); result.err()) {
-    throw std::runtime_error("Failed to compile shader: " + result.error());
+namespace {
+
+using Mgtt::Common::Result;
+
+Result<std::string> ReadFile(std::string_view path) {
+  std::ifstream file{std::string(path)};
+  if (!file.is_open()) {
+    return Result<std::string>::Err("Could not open shader file: " +
+                                    std::string(path));
   }
+  std::ostringstream stream;
+  stream << file.rdbuf();
+  if (file.bad()) {
+    return Result<std::string>::Err("Could not read shader file: " +
+                                    std::string(path));
+  }
+  std::string source = stream.str();
+  if (source.empty()) {
+    return Result<std::string>::Err("Shader file is empty: " +
+                                    std::string(path));
+  }
+  return Result<std::string>::Ok(std::move(source));
+}
+
+// Full info log, however long (a fixed buffer silently truncates).
+std::string InfoLog(GLuint object, bool isProgram) {
+  GLint length = 0;
+  if (isProgram) {
+    glGetProgramiv(object, GL_INFO_LOG_LENGTH, &length);
+  } else {
+    glGetShaderiv(object, GL_INFO_LOG_LENGTH, &length);
+  }
+  if (length <= 1) {
+    return "(no info log)";
+  }
+  std::string log(static_cast<size_t>(length), '\0');
+  if (isProgram) {
+    glGetProgramInfoLog(object, length, nullptr, log.data());
+  } else {
+    glGetShaderInfoLog(object, length, nullptr, log.data());
+  }
+  log.resize(static_cast<size_t>(length) - 1);  // drop the trailing '\0'
+  return log;
+}
+
+// On success the caller owns the returned shader object.
+Result<GLuint> CompileStage(GLenum stage, std::string_view path,
+                            const std::string& source) {
+  const char* kStageName = stage == GL_VERTEX_SHADER ? "Vertex" : "Fragment";
+
+  const GLuint shader = glCreateShader(stage);
+  if (shader == 0) {
+    return Result<GLuint>::Err(std::string("glCreateShader failed for ") +
+                               kStageName +
+                               " shader (is a GL context current?)");
+  }
+
+  const char* src = source.c_str();
+  glShaderSource(shader, 1, &src, nullptr);
+  glCompileShader(shader);
+
+  GLint success = GL_FALSE;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+  if (success == GL_FALSE) {
+    std::string message = std::string(kStageName) +
+                          " shader compilation failed (" + std::string(path) +
+                          "):\n" + InfoLog(shader, false);
+    glDeleteShader(shader);
+    return Result<GLuint>::Err(std::move(message));
+  }
+  return Result<GLuint>::Ok(shader);
+}
+
+}  // namespace
+
+Result<OpenGlShader> OpenGlShader::Create(const ShaderPaths& shaderPaths) {
+  OpenGlShader shader;
+  if (auto result = shader.Compile(shaderPaths); result.err()) {
+    return Result<OpenGlShader>::Err(result.error());
+  }
+  return Result<OpenGlShader>::Ok(std::move(shader));
 }
 
 OpenGlShader::~OpenGlShader() noexcept { Clear(); }
@@ -48,80 +129,64 @@ OpenGlShader& OpenGlShader::operator=(OpenGlShader&& other) noexcept {
 
 uint32_t OpenGlShader::GetProgramId() const noexcept { return id_; }
 
-Mgtt::Common::Result<void> OpenGlShader::Compile(
-    const std::pair<std::string_view, std::string_view>& shaderPaths) {
+Result<void> OpenGlShader::Compile(const ShaderPaths& shaderPaths) {
+  const auto& [vsPath, fsPath] = shaderPaths;
+  if (vsPath.empty()) {
+    return Result<void>::Err("Empty vertex shader path");
+  }
+  if (fsPath.empty()) {
+    return Result<void>::Err("Empty fragment shader path");
+  }
+
+  auto vsSource = ReadFile(vsPath);
+  if (vsSource.err()) {
+    return Result<void>::Err(vsSource.error());
+  }
+  auto fsSource = ReadFile(fsPath);
+  if (fsSource.err()) {
+    return Result<void>::Err(fsSource.error());
+  }
+
+  auto vertex = CompileStage(GL_VERTEX_SHADER, vsPath, vsSource.value());
+  if (vertex.err()) {
+    return Result<void>::Err(vertex.error());
+  }
+  auto fragment = CompileStage(GL_FRAGMENT_SHADER, fsPath, fsSource.value());
+  if (fragment.err()) {
+    glDeleteShader(vertex.value());
+    return Result<void>::Err(fragment.error());
+  }
+
+  const GLuint program = glCreateProgram();
+  if (program == 0) {
+    glDeleteShader(vertex.value());
+    glDeleteShader(fragment.value());
+    return Result<void>::Err("glCreateProgram failed");
+  }
+  glAttachShader(program, vertex.value());
+  glAttachShader(program, fragment.value());
+  glLinkProgram(program);
+  // Only flagged for deletion here; freed together with the program.
+  glDeleteShader(vertex.value());
+  glDeleteShader(fragment.value());
+
+  GLint linked = GL_FALSE;
+  glGetProgramiv(program, GL_LINK_STATUS, &linked);
+  if (linked == GL_FALSE) {
+    std::string message = "Program linking failed (" + std::string(vsPath) +
+                          ", " + std::string(fsPath) + "):\n" +
+                          InfoLog(program, true);
+    glDeleteProgram(program);
+    return Result<void>::Err(std::move(message));
+  }
+
+  // Strong guarantee: replace the old program only once the new one linked.
   Clear();
+  id_ = program;
 
-  if (shaderPaths.first.empty()) {
-    return Mgtt::Common::Result<void>::Err("Empty vertex shader path");
-  }
-  if (shaderPaths.second.empty()) {
-    return Mgtt::Common::Result<void>::Err("Empty fragment shader path");
-  }
-
-  // read source files
-  auto readFile =
-      [](std::string_view path) -> Mgtt::Common::Result<std::string> {
-    std::ifstream file{std::string(path)};
-    if (!file.is_open()) {
-      return Mgtt::Common::Result<std::string>::Err(
-          "Could not open shader file: " + std::string(path));
-    }
-    std::ostringstream stream;
-    stream << file.rdbuf();
-    return Mgtt::Common::Result<std::string>::Ok(stream.str());
-  };
-
-  auto vsResult = readFile(shaderPaths.first);
-  if (vsResult.err()) {
-    return Mgtt::Common::Result<void>::Err(vsResult.error());
-  }
-
-  auto fsResult = readFile(shaderPaths.second);
-  if (fsResult.err()) {
-    return Mgtt::Common::Result<void>::Err(fsResult.error());
-  }
-
-  const std::string& vsCode = vsResult.value();
-  const std::string& fsCode = fsResult.value();
-  const char* vsSrc = vsCode.c_str();
-  const char* fsSrc = fsCode.c_str();
-
-  // compile vertex shader
-  GLuint vertex = glCreateShader(GL_VERTEX_SHADER);
-  glShaderSource(vertex, 1, &vsSrc, nullptr);
-  glCompileShader(vertex);
-  if (auto result = CheckCompileErrors(vertex, false); result.err()) {
-    glDeleteShader(vertex);
-    return result;
-  }
-
-  // compile fragment shader
-  GLuint fragment = glCreateShader(GL_FRAGMENT_SHADER);
-  glShaderSource(fragment, 1, &fsSrc, nullptr);
-  glCompileShader(fragment);
-  if (auto result = CheckCompileErrors(fragment, false); result.err()) {
-    glDeleteShader(vertex);
-    glDeleteShader(fragment);
-    return result;
-  }
-
-  // link program
-  id_ = glCreateProgram();
-  glAttachShader(id_, vertex);
-  glAttachShader(id_, fragment);
-  glLinkProgram(id_);
-  glDeleteShader(vertex);
-  glDeleteShader(fragment);
-
-  if (auto result = CheckCompileErrors(id_, true); result.err()) {
-    Clear();
-    return result;
-  }
-
-  std::cout << "Shader program compiled from " << shaderPaths.first << " and "
-            << shaderPaths.second << '\n';
-  return Mgtt::Common::Result<void>::Ok();
+  std::cout << "Shader program compiled from " << vsPath << " and " << fsPath
+            << '\n';
+  return Result<void>::Ok();
 }
 
 void OpenGlShader::Clear() noexcept {
@@ -132,83 +197,58 @@ void OpenGlShader::Clear() noexcept {
   }
 }
 
-[[nodiscard]] Mgtt::Common::Result<void> OpenGlShader::Use() const noexcept {
+Result<void> OpenGlShader::Use() const {
   if (id_ == 0) {
-    return Mgtt::Common::Result<void>::Err("Shader program not compiled");
+    return Result<void>::Err("Shader program not compiled");
   }
   glUseProgram(id_);
-  return Mgtt::Common::Result<void>::Ok();
+  return Result<void>::Ok();
+}
+
+GLint OpenGlShader::UniformLocation(std::string_view name) const {
+  assert(id_ != 0 && "uniform set on an uncompiled shader");
+  // glGetUniformLocation needs a null-terminated string.
+  return glGetUniformLocation(id_, std::string(name).c_str());
 }
 
 void OpenGlShader::SetBool(std::string_view name, bool value) const {
-  glUniform1i(glGetUniformLocation(id_, std::string{name}.c_str()),
-              static_cast<int>(value));
+  glUniform1i(UniformLocation(name), static_cast<int>(value));
 }
 void OpenGlShader::SetInt(std::string_view name, int32_t value) const {
-  glUniform1i(glGetUniformLocation(id_, std::string{name}.c_str()), value);
+  glUniform1i(UniformLocation(name), value);
 }
 void OpenGlShader::SetFloat(std::string_view name, float value) const {
-  glUniform1f(glGetUniformLocation(id_, std::string{name}.c_str()), value);
+  glUniform1f(UniformLocation(name), value);
 }
 void OpenGlShader::SetVec2(std::string_view name, const glm::vec2& vec) const {
-  glUniform2fv(glGetUniformLocation(id_, std::string{name}.c_str()), 1,
-               &vec[0]);
+  glUniform2fv(UniformLocation(name), 1, &vec[0]);
 }
 void OpenGlShader::SetVec2(std::string_view name, float xVal,
                            float yVal) const {
-  glUniform2f(glGetUniformLocation(id_, std::string{name}.c_str()), xVal, yVal);
+  glUniform2f(UniformLocation(name), xVal, yVal);
 }
 void OpenGlShader::SetVec3(std::string_view name, const glm::vec3& vec) const {
-  glUniform3fv(glGetUniformLocation(id_, std::string{name}.c_str()), 1,
-               &vec[0]);
+  glUniform3fv(UniformLocation(name), 1, &vec[0]);
 }
 void OpenGlShader::SetVec3(std::string_view name, float xVal, float yVal,
                            float zVal) const {
-  glUniform3f(glGetUniformLocation(id_, std::string{name}.c_str()), xVal, yVal,
-              zVal);
+  glUniform3f(UniformLocation(name), xVal, yVal, zVal);
 }
 void OpenGlShader::SetVec4(std::string_view name, const glm::vec4& vec) const {
-  glUniform4fv(glGetUniformLocation(id_, std::string{name}.c_str()), 1,
-               &vec[0]);
+  glUniform4fv(UniformLocation(name), 1, &vec[0]);
 }
 void OpenGlShader::SetVec4(std::string_view name, float xVal, float yVal,
                            float zVal, float wVal) const {
-  glUniform4f(glGetUniformLocation(id_, std::string{name}.c_str()), xVal, yVal,
-              zVal, wVal);
+  glUniform4f(UniformLocation(name), xVal, yVal, zVal, wVal);
 }
 void OpenGlShader::SetMat2(std::string_view name, const glm::mat2& mat) const {
-  glUniformMatrix2fv(glGetUniformLocation(id_, std::string{name}.c_str()), 1,
-                     GL_FALSE, &mat[0][0]);
+  glUniformMatrix2fv(UniformLocation(name), 1, GL_FALSE, &mat[0][0]);
 }
 void OpenGlShader::SetMat3(std::string_view name, const glm::mat3& mat) const {
-  glUniformMatrix3fv(glGetUniformLocation(id_, std::string{name}.c_str()), 1,
-                     GL_FALSE, &mat[0][0]);
+  glUniformMatrix3fv(UniformLocation(name), 1, GL_FALSE, &mat[0][0]);
 }
 void OpenGlShader::SetMat4(std::string_view name, const glm::mat4& mat) const {
-  glUniformMatrix4fv(glGetUniformLocation(id_, std::string{name}.c_str()), 1,
-                     GL_FALSE, &mat[0][0]);
-}
-
-Mgtt::Common::Result<void> OpenGlShader::CheckCompileErrors(GLuint object,
-                                                            bool isProgram) {
-  GLint success = 0;
-  GLchar log[1024];
-  if (isProgram) {
-    glGetProgramiv(object, GL_LINK_STATUS, &success);
-    if (success == 0) {
-      glGetProgramInfoLog(object, sizeof(log), nullptr, log);
-      return Mgtt::Common::Result<void>::Err(
-          std::string("Program linking error:\n") + log);
-    }
-  } else {
-    glGetShaderiv(object, GL_COMPILE_STATUS, &success);
-    if (success == 0) {
-      glGetShaderInfoLog(object, sizeof(log), nullptr, log);
-      return Mgtt::Common::Result<void>::Err(
-          std::string("Shader compilation error:\n") + log);
-    }
-  }
-  return Mgtt::Common::Result<void>::Ok();
+  glUniformMatrix4fv(UniformLocation(name), 1, GL_FALSE, &mat[0][0]);
 }
 
 }  // namespace Mgtt::Rendering
