@@ -49,17 +49,15 @@ jobs:
         RUN_TESTS: ${{ inputs.run_tests }}
         REVISION: ${{ inputs.revision_number }}
       run: |
-        FLAGS=(-Release)
-        if [ "$RUN_TESTS" = "true" ]; then FLAGS+=(-RunTests); fi
-        if [ -n "$REVISION" ]; then FLAGS+=(-RevisionNumber "$REVISION"); fi
-        xvfb-run -a ./build.sh "${FLAGS[@]}"
-      working-directory: ./scripts/
+        if [ "$RUN_TESTS" = "true" ]; then
+          make test PRESET=release REVISION="$REVISION"
+        else
+          make release REVISION="$REVISION"
+        fi
 
     - name: Create Linux packages
       if: ${{ inputs.upload_packages }}
-      run: |
-        cpack --config build/release/CPackConfig.cmake -G ZIP
-        cpack --config build/release/CPackConfig.cmake -G DEB
+      run: make package GENERATORS="ZIP DEB"
 
     - name: Upload Linux packages
       if: ${{ inputs.upload_packages }}
@@ -132,15 +130,11 @@ jobs:
     - name: Build on macOS
       env:
         REVISION: ${{ inputs.revision_number }}
-      run: |
-        FLAGS=(-Release)
-        if [ -n "$REVISION" ]; then FLAGS+=(-RevisionNumber "$REVISION"); fi
-        ./build.sh "${FLAGS[@]}"
-      working-directory: ./scripts/
+      run: make release REVISION="$REVISION"
 
     - name: Create macOS packages
       if: ${{ inputs.upload_packages }}
-      run: cpack --config build/release/CPackConfig.cmake -G ZIP
+      run: make package GENERATORS=ZIP
 
     - name: Upload macOS packages
       if: ${{ inputs.upload_packages }}
@@ -177,21 +171,18 @@ jobs:
       uses: actions/cache@v4
       with:
         path: assets/web/third-party/tinyusdz-install
-        key: ${{ runner.os }}-tinyusdz-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('assets/web/third-party/tinyusdz/CMakeLists.txt', 'scripts/build.sh') }}
+        key: ${{ runner.os }}-tinyusdz-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('assets/web/third-party/tinyusdz/CMakeLists.txt', 'scripts/build.sh', 'Makefile') }}
 
     - name: Build for web
       env:
         REVISION: ${{ inputs.revision_number }}
       run: |
         source /tmp/emsdk/emsdk_env.sh
-        FLAGS=(-WebBuild -Release)
-        if [ -n "$REVISION" ]; then FLAGS+=(-RevisionNumber "$REVISION"); fi
-        ./build.sh "${FLAGS[@]}"
-      working-directory: ./scripts/
+        make web REVISION="$REVISION"
 
     - name: Create web package
       if: ${{ inputs.upload_packages }}
-      run: cpack --config build/web/CPackConfig.cmake -G ZIP
+      run: make web-package
 
     - name: Upload web package
       if: ${{ inputs.upload_packages }}
