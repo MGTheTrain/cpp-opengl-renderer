@@ -2,6 +2,7 @@
 build/
 x64/
 _CPack_Packages/
+coverage/
 
 # Personal CMake presets (CMakePresets.json is shared, this file is per developer)
 CMakeUserPresets.json

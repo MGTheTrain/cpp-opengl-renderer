@@ -142,13 +142,18 @@ make asan
 ```
 Known third-party leaks (Xlib/Mesa allocations at GLFW startup) are suppressed via `asan-suppressions.txt`.
 
-**SonarCloud** (semantic and security analysis, coverage and quality gate).
-Coverage is only instrumented on Linux, so run it in the devcontainer:
+**Coverage and SonarCloud** (coverage, semantic and security analysis, quality gate).
+Coverage is only instrumented on Linux, so run both in the devcontainer:
 ```sh
+make coverage               # local report in coverage/index.html, no upload (needs gcovr)
+
 export SONAR_TOKEN=<your-token>
-make sonar                  # needs sonar-scanner, gcovr and (headless) xvfb
+make sonar                  # coverage + upload + quality gate (also needs sonar-scanner)
 ```
-Fails if the SonarCloud quality gate fails. Results: [sonarcloud.io](https://sonarcloud.io/project/overview?id=MGTheTrain_cpp-opengl-renderer).
+Open the report with `open coverage/index.html` from a macOS host (the repo folder is shared)
+or `xdg-open coverage/index.html` on Linux. The local report shows overall coverage; the quality
+gate checks coverage of *new code*, which only SonarCloud computes.
+`make sonar` fails if the quality gate fails. Results: [sonarcloud.io](https://sonarcloud.io/project/overview?id=MGTheTrain_cpp-opengl-renderer).
 
 **CodeQL** (security analysis): results are published to the GitHub Security tab.
 

@@ -83,6 +83,9 @@ asan: ## Tests under ASan + UBSan (Linux)
 sonar: ## Coverage + SonarCloud analysis + quality gate (needs SONAR_TOKEN)
 	./scripts/sonar-scan.sh
 
+coverage: ## Coverage report in coverage/index.html (Linux, no upload)
+	./scripts/sonar-scan.sh --coverage-only
+
 docs: ## Doxygen docs into docs/doxygen/html
 	doxygen Doxyfile
 

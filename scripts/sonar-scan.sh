@@ -3,19 +3,33 @@
 # Builds with coverage, runs the tests, uploads the analysis to SonarCloud and
 # fails when the SonarCloud quality gate fails. Used locally and in CI.
 #
+#   ./scripts/sonar-scan.sh                  # coverage + SonarCloud upload
+#   ./scripts/sonar-scan.sh --coverage-only  # coverage only, no upload
+#
 # Coverage is only instrumented on Linux (modules/*/src/CMakeLists.txt), so run
 # it in the Ubuntu devcontainer for meaningful numbers.
-# Prerequisites: sonar-scanner, gcovr (pip install gcovr), xvfb on headless
-# Linux, and SONAR_TOKEN in the environment.
+# Prerequisites: gcovr (pip install gcovr), xvfb on headless Linux, and for the
+# upload also sonar-scanner and SONAR_TOKEN in the environment.
 
 set -euo pipefail
+
+COVERAGE_ONLY=false
+case "${1:-}" in
+  --coverage-only) COVERAGE_ONLY=true ;;
+  "") ;;
+  *) echo "Usage: $0 [--coverage-only]"; exit 1 ;;
+esac
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${REPO_ROOT}/build/coverage"
 COVERAGE_DIR="${REPO_ROOT}/coverage"
 
-: "${SONAR_TOKEN:?SONAR_TOKEN is not set. Export it before running this script.}"
-for tool in sonar-scanner gcovr; do
+REQUIRED_TOOLS=(gcovr)
+if [[ "${COVERAGE_ONLY}" == false ]]; then
+  : "${SONAR_TOKEN:?SONAR_TOKEN is not set. Export it, or use --coverage-only.}"
+  REQUIRED_TOOLS+=(sonar-scanner)
+fi
+for tool in "${REQUIRED_TOOLS[@]}"; do
   command -v "$tool" >/dev/null || { echo "Error: $tool not found"; exit 1; }
 done
 
@@ -26,6 +40,8 @@ cmake --preset coverage
 cmake --build --preset coverage --parallel
 
 echo "Running tests..."
+# Stale counters from earlier runs would inflate the numbers.
+find "${BUILD_DIR}" -name '*.gcda' -delete
 # GL tests need a display; without one they are skipped and coverage drops.
 if [[ "$(uname)" == "Linux" && -z "${DISPLAY:-}" ]]; then
   xvfb-run -a ctest --preset coverage
@@ -42,7 +58,14 @@ gcovr \
   --exclude-unreachable-branches \
   --exclude-throw-branches \
   --sonarqube "${COVERAGE_DIR}/sonarqube.xml" \
+  --html-details "${COVERAGE_DIR}/index.html" \
+  --print-summary \
   "${BUILD_DIR}"
+
+if [[ "${COVERAGE_ONLY}" == true ]]; then
+  echo "Coverage report: ${COVERAGE_DIR}/index.html (no SonarCloud upload)"
+  exit 0
+fi
 
 echo "Running SonarCloud analysis (waits for the quality gate)..."
 sonar-scanner \
