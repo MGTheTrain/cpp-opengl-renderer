@@ -60,7 +60,7 @@ gcovr \
   --sonarqube "${COVERAGE_DIR}/sonarqube.xml" \
   --html-details "${COVERAGE_DIR}/index.html" \
   --print-summary \
-  "${BUILD_DIR}"
+  "${BUILD_DIR}" | tee "${COVERAGE_DIR}/summary.txt"
 
 if [[ "${COVERAGE_ONLY}" == true ]]; then
   echo "Coverage report: ${COVERAGE_DIR}/index.html (no SonarCloud upload)"

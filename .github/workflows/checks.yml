@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   pre-commit:
     name: Run pre-commit hooks
@@ -83,6 +86,23 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: make sonar
+      - name: Coverage summary
+        if: ${{ !cancelled() && hashFiles('coverage/summary.txt') != '' }}
+        run: |
+          {
+            echo "### Coverage (overall, gcovr)"
+            echo '```'
+            cat coverage/summary.txt
+            echo '```'
+            echo "Quality gate (new code): [SonarCloud](https://sonarcloud.io/summary/new_code?id=MGTheTrain_cpp-opengl-renderer)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage report
+        if: ${{ !cancelled() && hashFiles('coverage/index.html') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 7
 
   asan:
     name: Address + UB Sanitizer
