@@ -13,6 +13,9 @@ on:
         type: string
         default: ''
 
+env:
+  EMSDK_VERSION: "4.0.20"
+
 jobs:
   build-and-test-ubuntu:
     runs-on: ubuntu-26.04
@@ -180,14 +183,14 @@ jobs:
       uses: actions/cache@v4
       with:
         path: /tmp/emsdk
-        key: ${{ runner.os }}-emsdk-latest
+        key: ${{ runner.os }}-emsdk-${{ env.EMSDK_VERSION }}
 
     - name: Install Emscripten SDK
       if: steps.cache-emsdk.outputs.cache-hit != 'true'
       run: |
-        git clone https://github.com/emscripten-core/emsdk.git /tmp/emsdk
-        /tmp/emsdk/emsdk install latest
-        /tmp/emsdk/emsdk activate latest
+        git clone --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+        /tmp/emsdk/emsdk install "$EMSDK_VERSION"
+        /tmp/emsdk/emsdk activate "$EMSDK_VERSION"
 
     - name: Cache tinyusdz Emscripten build
       id: cache-tinyusdz-wasm
