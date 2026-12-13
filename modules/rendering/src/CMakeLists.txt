@@ -120,6 +120,12 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(${TARGET} INTERFACE --coverage)
 endif()
 
+    if(WIN32)
+        # <windows.h> (pulled in transitively) defines min/max macros that break
+        # std::numeric_limits<T>::max() and glm::min/max.
+        target_compile_definitions(rendering PRIVATE NOMINMAX)
+    endif()
+
 install(TARGETS ${TARGET})
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/../include/
     DESTINATION include/rendering

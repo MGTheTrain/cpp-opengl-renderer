@@ -15,7 +15,7 @@ on:
 
 jobs:
   build-and-test-ubuntu:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
         retention-days: 1
 
   build-windows:
-    runs-on: windows-latest
+    runs-on: windows-2025-vs2026
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
@@ -127,7 +127,7 @@ jobs:
         retention-days: 1
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
@@ -168,7 +168,7 @@ jobs:
         retention-days: 1
 
   build-web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
