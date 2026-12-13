@@ -47,6 +47,8 @@ jobs:
   sonar:
     name: SonarCloud analysis
     runs-on: ubuntu-26.04
+    env:
+      SONAR_SCANNER_VERSION: "8.3.1.16491"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,12 +73,10 @@ jobs:
             ${{ runner.os }}-vcpkg-installed-
       - name: Install sonar-scanner and gcovr
         run: |
-          SONAR_VERSION=$(curl -s https://api.github.com/repos/SonarSource/sonar-scanner-cli/releases/latest \
-            | grep '"tag_name"' | cut -d'"' -f4)
-          curl -sSLo sonar-scanner.zip \
-            "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SONAR_VERSION}-linux-x64.zip"
+          curl -fsSLo sonar-scanner.zip \
+            "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SONAR_SCANNER_VERSION}-linux-x64.zip"
           unzip -q sonar-scanner.zip
-          echo "${PWD}/sonar-scanner-${SONAR_VERSION}-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "${PWD}/sonar-scanner-${SONAR_SCANNER_VERSION}-linux-x64/bin" >> "$GITHUB_PATH"
           pip install gcovr
       - name: Coverage, analysis and quality gate
         env:
