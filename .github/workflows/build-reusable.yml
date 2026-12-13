@@ -166,12 +166,15 @@ jobs:
         /tmp/emsdk/emsdk install "$EMSDK_VERSION"
         /tmp/emsdk/emsdk activate "$EMSDK_VERSION"
 
+    - name: Resolve tinyusdz submodule commit
+      id: tinyusdz
+      run: echo "sha=$(git rev-parse HEAD:assets/web/third-party/tinyusdz)" >> "$GITHUB_OUTPUT"
+
     - name: Cache tinyusdz Emscripten build
-      id: cache-tinyusdz-wasm
       uses: actions/cache@v4
       with:
         path: assets/web/third-party/tinyusdz-install
-        key: ${{ runner.os }}-tinyusdz-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('assets/web/third-party/tinyusdz/CMakeLists.txt', 'scripts/build.sh', 'Makefile') }}
+        key: ${{ runner.os }}-tinyusdz-wasm-${{ env.EMSDK_VERSION }}-${{ steps.tinyusdz.outputs.sha }}-${{ hashFiles('scripts/build-tinyusdz-wasm.sh') }}
 
     - name: Build for web
       env:
