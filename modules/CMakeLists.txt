@@ -18,6 +18,19 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# Library code reports errors through Mgtt::Common::Result; exceptions are
+# disabled so the compiler rejects any throw/try/catch in it. PRIVATE: only
+# the library's own sources are affected, consumers and test executables
+# (e.g. GoogleTest) keep their settings.
+function(mgtt_disable_exceptions target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /EHs-c-)
+        target_compile_definitions(${target} PRIVATE _HAS_EXCEPTIONS=0)
+    else()
+        target_compile_options(${target} PRIVATE -fno-exceptions)
+    endif()
+endfunction()
+
 # add_subdirectory(camera)
 add_subdirectory(rendering)
 add_subdirectory(window)
