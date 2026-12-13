@@ -39,6 +39,8 @@ gcovr \
   --root "${REPO_ROOT}" \
   --filter 'modules/' \
   --exclude '.*test.*' \
+  --exclude-unreachable-branches \
+  --exclude-throw-branches \
   --sonarqube "${COVERAGE_DIR}/sonarqube.xml" \
   "${BUILD_DIR}"
 
