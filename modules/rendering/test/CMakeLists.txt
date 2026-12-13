@@ -42,6 +42,7 @@ if(NOT BUILD_WEB)
     target_compile_definitions(${TESTING_TARGET} PRIVATE MGTT_RENDERING_TEST)
 
     target_include_directories(${TESTING_TARGET} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../include
         ${CMAKE_CURRENT_SOURCE_DIR}/../include/model
         ${CMAKE_CURRENT_SOURCE_DIR}/../../common/include

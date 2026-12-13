@@ -21,226 +21,178 @@
 // SOFTWARE.
 
 #ifdef MGTT_RENDERING_TEST
-#ifdef __EMSCRIPTEN__
-#include <GLES3/gl3.h>
-#else
-#include <GL/glew.h>
-#endif
-#include <GLFW/glfw3.h>
+#include <gl-test-fixture.h>
 #include <gtest/gtest.h>
 #include <texture-manager.h>
 
-#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Mgtt::Rendering::Test {
 
-class TextureManagerTest : public ::testing::Test {
- public:
-  static GLFWwindow* window;
-  static std::unique_ptr<Mgtt::Rendering::TextureManager> textureManager;
+namespace {
 
+const ShaderPaths kEq2CubeMapPaths{"assets/shader/core/eq2CubeMap.vert",
+                                   "assets/shader/core/eq2CubeMap.frag"};
+const ShaderPaths kBrdfLutPaths{"assets/shader/core/genBrdf.vert",
+                                "assets/shader/core/genBrdf.frag"};
+const ShaderPaths kEnvMapPaths{"assets/shader/core/envMap.vert",
+                               "assets/shader/core/envMap.frag"};
+const ShaderPaths kMissingPaths{"assets/shader/core/does-not-exist.vert",
+                                "assets/shader/core/does-not-exist.frag"};
+
+}  // namespace
+
+class TextureManagerTest : public GlTestFixture {
  protected:
-  void SetUp() override {
-    if (!glfwInit()) {
-      GTEST_SKIP() << "glfwInit failed — skipping GL test";
-    }
-
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-#ifdef __APPLE__
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-#else
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-#endif
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_SAMPLES, 4);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-
-    window = glfwCreateWindow(800, 600, "test-window", nullptr, nullptr);
-    if (!window) {
-      glfwTerminate();
-      GTEST_SKIP() << "glfwCreateWindow failed — skipping GL test";
-    }
-
-    glfwMakeContextCurrent(window);
-
-    if (glewInit() != GLEW_OK) {
-      glfwDestroyWindow(window);
-      window = nullptr;
-      glfwTerminate();
-      GTEST_SKIP() << "glewInit failed — skipping GL test";
-    }
+  /**
+   * @brief Create a container with all IBL shaders compiled. Fails the
+   * calling test (fatally) if creation fails.
+   */
+  static void CreateContainer(std::optional<RenderTexturesContainer>& out) {
+    auto created = RenderTexturesContainer::Create(kEq2CubeMapPaths,
+                                                   kBrdfLutPaths, kEnvMapPaths);
+    ASSERT_TRUE(created.ok()) << created.error();
+    out.emplace(std::move(created).value());
   }
 
-  void TearDown() override {
-    if (window) {
-      glfwDestroyWindow(window);
-      window = nullptr;
-      glfwTerminate();
-    }
-  }
+  TextureManager textureManager;
 };
 
-GLFWwindow* TextureManagerTest::window = nullptr;
-std::unique_ptr<Mgtt::Rendering::TextureManager>
-    TextureManagerTest::textureManager =
-        std::make_unique<Mgtt::Rendering::TextureManager>();
+// --- RenderTexturesContainer::Create
+// -------------------------------------------
 
-TEST_F(TextureManagerTest, LoadFromHdrInvalidPath) {
-  RecordProperty("Test Description",
-                 "LoadFromHdr returns Err for non-existent HDR file");
-  RecordProperty("Expected Result", "Result::err() is true");
+TEST_F(TextureManagerTest, CreateContainerCompilesAllShaders) {
+  std::optional<RenderTexturesContainer> container;
+  ASSERT_NO_FATAL_FAILURE(CreateContainer(container));
 
-  Mgtt::Rendering::RenderTexturesContainer container;
-  const auto result = textureManager->LoadFromHdr(
-      container, "assets/texture/does-not-exist.hdr");
-  EXPECT_TRUE(result.err());
+  EXPECT_GT(container->eq2CubeMapShader.GetProgramId(), 0u);
+  EXPECT_GT(container->brdfLutShader.GetProgramId(), 0u);
+  EXPECT_GT(container->envMapShader.GetProgramId(), 0u);
 }
 
-TEST_F(TextureManagerTest, LoadFromHdrValidPath) {
-  RecordProperty("Test Description",
-                 "LoadFromHdr loads HDR and populates cube map texture");
-  RecordProperty("Expected Result", "Result::ok() and cubeMapTextureId > 0");
+TEST_F(TextureManagerTest, CreateContainerNamesFailingShader) {
+  auto eq2Failed = RenderTexturesContainer::Create(kMissingPaths, kBrdfLutPaths,
+                                                   kEnvMapPaths);
+  ASSERT_TRUE(eq2Failed.err());
+  EXPECT_EQ(eq2Failed.error().rfind("eq2CubeMap shader:", 0), 0u)
+      << eq2Failed.error();
 
-  const std::pair<std::string_view, std::string_view> kEq2CubeMapPaths{
-      "assets/shader/core/eq2CubeMap.vert",
-      "assets/shader/core/eq2CubeMap.frag"};
-  const std::pair<std::string_view, std::string_view> kBrdfLutPaths{
-      "assets/shader/core/genBrdf.vert", "assets/shader/core/genBrdf.frag"};
-  const std::pair<std::string_view, std::string_view> kEnvMapPaths{
-      "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
+  auto brdfFailed = RenderTexturesContainer::Create(
+      kEq2CubeMapPaths, kMissingPaths, kEnvMapPaths);
+  ASSERT_TRUE(brdfFailed.err());
+  EXPECT_EQ(brdfFailed.error().rfind("brdfLut shader:", 0), 0u)
+      << brdfFailed.error();
 
-  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
-      kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
-  ASSERT_TRUE(created.ok()) << created.error();
-  auto container = std::move(created).value();
-
-  const auto result =
-      textureManager->LoadFromHdr(container, "assets/texture/surgery.jpg");
-  ASSERT_TRUE(result.ok()) << result.error();
-  EXPECT_GT(container.cubeMapTextureId, 0u);
+  auto envFailed = RenderTexturesContainer::Create(
+      kEq2CubeMapPaths, kBrdfLutPaths, kMissingPaths);
+  ASSERT_TRUE(envFailed.err());
+  EXPECT_EQ(envFailed.error().rfind("envMap shader:", 0), 0u)
+      << envFailed.error();
 }
 
-TEST_F(TextureManagerTest, LoadBrdfLutMissingShader) {
-  RecordProperty("Test Description",
-                 "LoadBrdfLut returns Err when brdfLutShader is not compiled");
-  RecordProperty("Expected Result", "Result::err() is true");
-
-  Mgtt::Rendering::RenderTexturesContainer container;
-  const auto result = textureManager->LoadBrdfLut(container);
-  EXPECT_TRUE(result.err());
+TEST_F(TextureManagerTest, DefaultContainerHasNoShaders) {
+  const RenderTexturesContainer kContainer;
+  EXPECT_EQ(kContainer.eq2CubeMapShader.GetProgramId(), 0u);
+  EXPECT_EQ(kContainer.brdfLutShader.GetProgramId(), 0u);
+  EXPECT_EQ(kContainer.envMapShader.GetProgramId(), 0u);
 }
 
-TEST_F(TextureManagerTest, LoadBrdfLutValid) {
-  RecordProperty("Test Description", "LoadBrdfLut populates brdfLutTextureId");
-  RecordProperty("Expected Result", "Result::ok() and brdfLutTextureId > 0");
+// --- Container ownership
+// --------------------------------------------------------
 
-  const std::pair<std::string_view, std::string_view> kEq2CubeMapPaths{
-      "assets/shader/core/eq2CubeMap.vert",
-      "assets/shader/core/eq2CubeMap.frag"};
-  const std::pair<std::string_view, std::string_view> kBrdfLutPaths{
-      "assets/shader/core/genBrdf.vert", "assets/shader/core/genBrdf.frag"};
-  const std::pair<std::string_view, std::string_view> kEnvMapPaths{
-      "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
+TEST_F(TextureManagerTest, ClearContainerResetsIdsAndShaders) {
+  std::optional<RenderTexturesContainer> container;
+  ASSERT_NO_FATAL_FAILURE(CreateContainer(container));
+  glGenFramebuffers(1, &container->fboId);
 
-  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
-      kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
-  ASSERT_TRUE(created.ok()) << created.error();
-  auto container = std::move(created).value();
+  textureManager.Clear(*container);
 
-  glGenFramebuffers(1, &container.fboId);
-  glGenRenderbuffers(1, &container.rboId);
-
-  const auto result = textureManager->LoadBrdfLut(container);
-  ASSERT_TRUE(result.ok()) << result.error();
-  EXPECT_GT(container.brdfLutTextureId, 0u);
+  EXPECT_EQ(container->cubeMapTextureId, 0u);
+  EXPECT_EQ(container->brdfLutTextureId, 0u);
+  EXPECT_EQ(container->hdrTextureId, 0u);
+  EXPECT_EQ(container->fboId, 0u);
+  EXPECT_EQ(container->rboId, 0u);
+  EXPECT_EQ(container->eq2CubeMapShader.GetProgramId(), 0u);
+  EXPECT_EQ(container->brdfLutShader.GetProgramId(), 0u);
+  EXPECT_EQ(container->envMapShader.GetProgramId(), 0u);
 }
 
-TEST_F(TextureManagerTest, ClearContainer) {
-  RecordProperty("Test Description",
-                 "Clear resets all GL ids in the container to 0");
-  RecordProperty("Expected Result", "All texture/FBO ids are 0 after Clear");
+TEST_F(TextureManagerTest, MoveConstructTransfersGlIds) {
+  std::optional<RenderTexturesContainer> container;
+  ASSERT_NO_FATAL_FAILURE(CreateContainer(container));
+  glGenFramebuffers(1, &container->fboId);
+  const uint32_t kFbo = container->fboId;
+  const uint32_t kShader = container->brdfLutShader.GetProgramId();
 
-  Mgtt::Rendering::RenderTexturesContainer container;
-  textureManager->Clear(container);
+  RenderTexturesContainer moved(std::move(*container));
 
+  EXPECT_EQ(moved.fboId, kFbo);
+  EXPECT_EQ(moved.brdfLutShader.GetProgramId(), kShader);
+  EXPECT_EQ(container->fboId, 0u);  // NOLINT(bugprone-use-after-move)
+  EXPECT_EQ(container->brdfLutShader.GetProgramId(), 0u);
+}
+
+TEST_F(TextureManagerTest, MoveAssignTransfersGlIds) {
+  std::optional<RenderTexturesContainer> container;
+  ASSERT_NO_FATAL_FAILURE(CreateContainer(container));
+  glGenFramebuffers(1, &container->fboId);
+  const uint32_t kFbo = container->fboId;
+
+  RenderTexturesContainer other;
+  other = std::move(*container);
+
+  EXPECT_EQ(other.fboId, kFbo);
+  EXPECT_EQ(container->fboId, 0u);  // NOLINT(bugprone-use-after-move)
+}
+
+// --- TextureManager
+// -------------------------------------------------------------- NOTE: the
+// tests below pin down current behaviour; they change with the TextureManager
+// refactor (step 3).
+
+TEST_F(TextureManagerTest, LoadFromHdrInvalidPathReturnsErr) {
+  RenderTexturesContainer container;
+  EXPECT_TRUE(
+      textureManager.LoadFromHdr(container, "assets/texture/does-not-exist.hdr")
+          .err());
+}
+
+TEST_F(TextureManagerTest, LoadFromHdrValidPathCreatesCubeMap) {
+  std::optional<RenderTexturesContainer> container;
+  ASSERT_NO_FATAL_FAILURE(CreateContainer(container));
+
+  const auto kResult =
+      textureManager.LoadFromHdr(*container, "assets/texture/surgery.jpg");
+  ASSERT_TRUE(kResult.ok()) << kResult.error();
+  EXPECT_GT(container->cubeMapTextureId, 0u);
+}
+
+TEST_F(TextureManagerTest, LoadBrdfLutWithoutShaderReturnsErr) {
+  RenderTexturesContainer container;
+  EXPECT_TRUE(textureManager.LoadBrdfLut(container).err());
+}
+
+TEST_F(TextureManagerTest, LoadBrdfLutCreatesTexture) {
+  std::optional<RenderTexturesContainer> container;
+  ASSERT_NO_FATAL_FAILURE(CreateContainer(container));
+  glGenFramebuffers(1, &container->fboId);
+  glGenRenderbuffers(1, &container->rboId);
+
+  const auto kResult = textureManager.LoadBrdfLut(*container);
+  ASSERT_TRUE(kResult.ok()) << kResult.error();
+  EXPECT_GT(container->brdfLutTextureId, 0u);
+}
+
+TEST_F(TextureManagerTest, LoadFromEnvMapIsStillAStub) {
+  // TODO(step 3): LoadFromEnvMap is not implemented and returns Ok without
+  // loading anything; it should return Err until it is.
+  RenderTexturesContainer container;
+  const std::vector<std::string> kPaths(6, "assets/texture/surgery.jpg");
+  EXPECT_TRUE(textureManager.LoadFromEnvMap(container, kPaths).ok());
   EXPECT_EQ(container.cubeMapTextureId, 0u);
-  EXPECT_EQ(container.brdfLutTextureId, 0u);
-  EXPECT_EQ(container.hdrTextureId, 0u);
-  EXPECT_EQ(container.fboId, 0u);
-  EXPECT_EQ(container.rboId, 0u);
-}
-
-TEST_F(TextureManagerTest, LoadFromEnvMap) {
-  RecordProperty("Test Description",
-                 "LoadFromEnvMap returns Ok for valid paths");
-  RecordProperty("Expected Result", "Result::ok() is true");
-
-  Mgtt::Rendering::RenderTexturesContainer container;
-  const std::vector<std::string> paths{
-      "assets/texture/surgery.jpg", "assets/texture/surgery.jpg",
-      "assets/texture/surgery.jpg", "assets/texture/surgery.jpg",
-      "assets/texture/surgery.jpg", "assets/texture/surgery.jpg"};
-
-  const auto result = textureManager->LoadFromEnvMap(container, paths);
-  EXPECT_TRUE(result.ok());
-}
-
-TEST_F(TextureManagerTest, RenderTexturesContainerMoveConstruct) {
-  RecordProperty("Test Description",
-                 "RenderTexturesContainer move constructor transfers GL ids");
-  RecordProperty("Expected Result",
-                 "moved container has fboId > 0, source has fboId == 0");
-
-  const std::pair<std::string_view, std::string_view> kEq2CubeMapPaths{
-      "assets/shader/core/eq2CubeMap.vert",
-      "assets/shader/core/eq2CubeMap.frag"};
-  const std::pair<std::string_view, std::string_view> kBrdfLutPaths{
-      "assets/shader/core/genBrdf.vert", "assets/shader/core/genBrdf.frag"};
-  const std::pair<std::string_view, std::string_view> kEnvMapPaths{
-      "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
-
-  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
-      kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
-  ASSERT_TRUE(created.ok()) << created.error();
-  auto container = std::move(created).value();
-
-  glGenFramebuffers(1, &container.fboId);
-  const uint32_t kOriginalFbo = container.fboId;
-
-  Mgtt::Rendering::RenderTexturesContainer moved(std::move(container));
-
-  EXPECT_EQ(moved.fboId, kOriginalFbo);
-  EXPECT_EQ(container.fboId, 0u);
-}
-
-TEST_F(TextureManagerTest, RenderTexturesContainerMoveAssign) {
-  RecordProperty("Test Description",
-                 "RenderTexturesContainer move assignment transfers GL ids");
-  RecordProperty("Expected Result",
-                 "assigned container has fboId > 0, source has fboId == 0");
-
-  const std::pair<std::string_view, std::string_view> kEq2CubeMapPaths{
-      "assets/shader/core/eq2CubeMap.vert",
-      "assets/shader/core/eq2CubeMap.frag"};
-  const std::pair<std::string_view, std::string_view> kBrdfLutPaths{
-      "assets/shader/core/genBrdf.vert", "assets/shader/core/genBrdf.frag"};
-  const std::pair<std::string_view, std::string_view> kEnvMapPaths{
-      "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
-
-  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
-      kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
-  ASSERT_TRUE(created.ok()) << created.error();
-  auto container = std::move(created).value();
-
-  glGenFramebuffers(1, &container.fboId);
-  const uint32_t kOriginalFbo = container.fboId;
-
-  Mgtt::Rendering::RenderTexturesContainer other;
-  other = std::move(container);
-
-  EXPECT_EQ(other.fboId, kOriginalFbo);
-  EXPECT_EQ(container.fboId, 0u);
 }
 
 }  // namespace Mgtt::Rendering::Test
