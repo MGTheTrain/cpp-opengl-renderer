@@ -385,7 +385,7 @@ void OpenGlViewer::RenderScene() {
   }
 }
 
-void OpenGlViewer::RenderEnvMap() {
+void OpenGlViewer::RenderEnvMap() const {
   if (!showEnvMap_) {
     return;
   }

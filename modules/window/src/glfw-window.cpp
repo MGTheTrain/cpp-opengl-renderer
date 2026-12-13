@@ -76,10 +76,10 @@ Mgtt::Common::Result<GlfwWindow> GlfwWindow::Create(const GlfwContext& context,
   // Drop any stale message so a failure below reports its own cause.
   (void)GlfwContext::TakeLastError();
 
-  const std::string title(name);  // GLFW needs a null-terminated string
+  const std::string kTitle(name);  // GLFW needs a null-terminated string
   GLFWwindow* handle =
       glfwCreateWindow(static_cast<int>(width), static_cast<int>(height),
-                       title.c_str(), nullptr, nullptr);
+                       kTitle.c_str(), nullptr, nullptr);
   if (handle == nullptr) {
     return Mgtt::Common::Result<GlfwWindow>::Err(
         "Failed to create GLFW window: " + GlfwContext::TakeLastError());

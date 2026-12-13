@@ -81,27 +81,27 @@ Result<GLuint> CompileStage(GLenum stage, std::string_view path,
                             const std::string& source) {
   const char* kStageName = stage == GL_VERTEX_SHADER ? "Vertex" : "Fragment";
 
-  const GLuint shader = glCreateShader(stage);
-  if (shader == 0) {
+  const GLuint kShader = glCreateShader(stage);
+  if (kShader == 0) {
     return Result<GLuint>::Err(std::string("glCreateShader failed for ") +
                                kStageName +
                                " shader (is a GL context current?)");
   }
 
   const char* src = source.c_str();
-  glShaderSource(shader, 1, &src, nullptr);
-  glCompileShader(shader);
+  glShaderSource(kShader, 1, &src, nullptr);
+  glCompileShader(kShader);
 
   GLint success = GL_FALSE;
-  glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+  glGetShaderiv(kShader, GL_COMPILE_STATUS, &success);
   if (success == GL_FALSE) {
     std::string message = std::string(kStageName) +
                           " shader compilation failed (" + std::string(path) +
-                          "):\n" + InfoLog(shader, false);
-    glDeleteShader(shader);
+                          "):\n" + InfoLog(kShader, false);
+    glDeleteShader(kShader);
     return Result<GLuint>::Err(std::move(message));
   }
-  return Result<GLuint>::Ok(shader);
+  return Result<GLuint>::Ok(kShader);
 }
 
 }  // namespace
@@ -157,32 +157,32 @@ Result<void> OpenGlShader::Compile(const ShaderPaths& shaderPaths) {
     return Result<void>::Err(fragment.error());
   }
 
-  const GLuint program = glCreateProgram();
-  if (program == 0) {
+  const GLuint kProgram = glCreateProgram();
+  if (kProgram == 0) {
     glDeleteShader(vertex.value());
     glDeleteShader(fragment.value());
     return Result<void>::Err("glCreateProgram failed");
   }
-  glAttachShader(program, vertex.value());
-  glAttachShader(program, fragment.value());
-  glLinkProgram(program);
+  glAttachShader(kProgram, vertex.value());
+  glAttachShader(kProgram, fragment.value());
+  glLinkProgram(kProgram);
   // Only flagged for deletion here; freed together with the program.
   glDeleteShader(vertex.value());
   glDeleteShader(fragment.value());
 
   GLint linked = GL_FALSE;
-  glGetProgramiv(program, GL_LINK_STATUS, &linked);
+  glGetProgramiv(kProgram, GL_LINK_STATUS, &linked);
   if (linked == GL_FALSE) {
     std::string message = "Program linking failed (" + std::string(vsPath) +
                           ", " + std::string(fsPath) + "):\n" +
-                          InfoLog(program, true);
-    glDeleteProgram(program);
+                          InfoLog(kProgram, true);
+    glDeleteProgram(kProgram);
     return Result<void>::Err(std::move(message));
   }
 
   // Strong guarantee: replace the old program only once the new one linked.
   Clear();
-  id_ = program;
+  id_ = kProgram;
 
   std::cout << "Shader program compiled from " << vsPath << " and " << fsPath
             << '\n';

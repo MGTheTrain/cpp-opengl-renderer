@@ -1,4 +1,9 @@
-# Suppress known third-party memory leaks in GLFW
-leak:extensionSupportedGLX
+# Xlib/Mesa allocate once at startup and never free; reported via GLFW's
+# runtime-loaded X11 (shows as <unknown module>).
+leak:_glfwInitX11
 leak:_glfwInitGLX
 leak:_glfwCreateWindowX11
+leak:extensionSupportedGLX
+leak:libX11.so
+leak:libGLX_mesa.so
+leak:libEGL_mesa.so
