@@ -21,222 +21,257 @@
 // SOFTWARE.
 
 #ifdef MGTT_ROTATING_TEXTURED_CUBE
+#include <opengl-shader.h>
 #include <rotating-textured-cube.h>
+#include <scene-uploader.h>
 #include <stb_image.h>
 
+#include <cstdint>
+#include <cstdlib>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
-#include <stdexcept>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 EM_JS(int, CanvasGetWidth, (), { return Module.canvas.width; });
 EM_JS(int, CanvasGetHeight, (), { return Module.canvas.height; });
-EM_JS(void, ResizeCanvas, (), { resizeCanvas(); });
 #endif
 
 namespace Mgtt::Apps {
 
-// Construction / destruction
+namespace {
 
-RotatingTexturedCube::~RotatingTexturedCube() {
-  mesh_.Clear();
-  shader_.Clear();
+using Mgtt::Common::Result;
+using Mgtt::Rendering::Texture;
+
+constexpr uint32_t kInitialWidth = 1000;
+constexpr uint32_t kInitialHeight = 1000;
+constexpr const char* kTexturePath = "assets/texture/surgery.jpg";
+
+Mgtt::Rendering::ShaderPaths CoordinateShaderPaths() noexcept {
+#ifdef __EMSCRIPTEN__
+  return {"assets/shader/es/coordinate.vert",
+          "assets/shader/es/coordinate.frag"};
+#else
+  return {"assets/shader/core/coordinate.vert",
+          "assets/shader/core/coordinate.frag"};
+#endif
 }
 
-RotatingTexturedCube::RotatingTexturedCube() {
-  glfwContext_ = std::make_unique<Mgtt::Window::GlfwContext>();
-  window_ = std::make_unique<Mgtt::Window::GlfwWindow>(
-      "rotating-textured-cube", windowWidth_, windowHeight_);
-  window_->SetFramebufferSizeCallback(FramebufferSizeCallback);
+Result<Texture> LoadTexture(const std::string& path) {
+  Texture texture;
+  texture.name = path;
+  texture.path = path;
+  stbi_uc* pixels = stbi_load(path.c_str(), &texture.width, &texture.height,
+                              &texture.nrComponents, 0);
+  if (pixels == nullptr) {
+    return Result<Texture>::Err("Failed to load texture: " + path);
+  }
+  const size_t kSize = static_cast<size_t>(texture.width) *
+                       static_cast<size_t>(texture.height) *
+                       static_cast<size_t>(texture.nrComponents);
+  texture.pixels.assign(pixels, pixels + kSize);
+  stbi_image_free(pixels);
+  return Result<Texture>::Ok(std::move(texture));
+}
+
+// 36 vertices (6 faces x 2 triangles), drawn with generated indices.
+std::shared_ptr<Mgtt::Rendering::Mesh> CreateCubeMesh(const Texture& texture) {
+  auto mesh = std::make_shared<Mgtt::Rendering::Mesh>();
+  mesh->name = "cube";
+  mesh->vertexPositionAttribs = {
+      {-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, -0.5f},
+      {0.5f, 0.5f, -0.5f},   {-0.5f, 0.5f, -0.5f}, {-0.5f, -0.5f, -0.5f},
+
+      {-0.5f, -0.5f, 0.5f},  {0.5f, -0.5f, 0.5f},  {0.5f, 0.5f, 0.5f},
+      {0.5f, 0.5f, 0.5f},    {-0.5f, 0.5f, 0.5f},  {-0.5f, -0.5f, 0.5f},
+
+      {-0.5f, 0.5f, 0.5f},   {-0.5f, 0.5f, -0.5f}, {-0.5f, -0.5f, -0.5f},
+      {-0.5f, -0.5f, -0.5f}, {-0.5f, -0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f},
+
+      {0.5f, 0.5f, 0.5f},    {0.5f, 0.5f, -0.5f},  {0.5f, -0.5f, -0.5f},
+      {0.5f, -0.5f, -0.5f},  {0.5f, -0.5f, 0.5f},  {0.5f, 0.5f, 0.5f},
+
+      {-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, 0.5f},
+      {0.5f, -0.5f, 0.5f},   {-0.5f, -0.5f, 0.5f}, {-0.5f, -0.5f, -0.5f},
+
+      {-0.5f, 0.5f, -0.5f},  {0.5f, 0.5f, -0.5f},  {0.5f, 0.5f, 0.5f},
+      {0.5f, 0.5f, 0.5f},    {-0.5f, 0.5f, 0.5f},  {-0.5f, 0.5f, -0.5f},
+  };
+  mesh->vertexTextureAttribs = {
+      {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {1.0f, 1.0f}, {0.0f, 1.0f},
+      {0.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {1.0f, 1.0f},
+      {0.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f},
+      {0.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f},
+      {0.0f, 1.0f}, {0.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f},
+      {1.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 1.0f},
+      {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f},
+      {0.0f, 1.0f},
+  };
+  for (uint32_t i = 0; i < mesh->vertexPositionAttribs.size(); ++i) {
+    mesh->indices.push_back(i);
+  }
+
+  Mgtt::Rendering::MeshPrimitive primitive;
+  primitive.name = "cube";
+  primitive.indexCount = static_cast<uint32_t>(mesh->indices.size());
+  primitive.vertexCount =
+      static_cast<uint32_t>(mesh->vertexPositionAttribs.size());
+  primitive.hasIndices = true;
+  // Non-owning reference; the scene's textureMap owns the texture.
+  primitive.pbrMaterial.baseColorTexture =
+      Mgtt::Rendering::BaseColorTexture(texture.Reference(), glm::vec4(1.0f));
+  mesh->meshPrimitives.push_back(std::move(primitive));
+  return mesh;
+}
+
+}  // namespace
+
+// Creation
+
+Result<std::unique_ptr<RotatingTexturedCube>> RotatingTexturedCube::Create() {
+  using CubeResult = Result<std::unique_ptr<RotatingTexturedCube>>;
+
+  auto context = Mgtt::Window::GlfwContext::Create();
+  if (context.err()) {
+    return CubeResult::Err(context.error());
+  }
+  auto window = Mgtt::Window::GlfwWindow::Create(
+      context.value(), "rotating-textured-cube", kInitialWidth, kInitialHeight);
+  if (window.err()) {
+    return CubeResult::Err(window.error());
+  }
 
 #ifndef __EMSCRIPTEN__
+  glewExperimental = GL_TRUE;  // needed for core profiles
   if (glewInit() != GLEW_OK) {
-    throw std::runtime_error("GLEW could not be initialized");
+    return CubeResult::Err("GLEW could not be initialized");
   }
-  const std::pair<std::string_view, std::string_view> kShaderPaths{
-      "assets/shader/core/coordinate.vert",
-      "assets/shader/core/coordinate.frag"};
-#else
-  const std::pair<std::string_view, std::string_view> kShaderPaths{
-      "assets/shader/es/coordinate.vert", "assets/shader/es/coordinate.frag"};
 #endif
-
   glEnable(GL_DEPTH_TEST);
 
-  shader_ = Mgtt::Rendering::OpenGlShader(kShaderPaths);
-  if (shader_.GetProgramId() == 0) {
-    throw std::runtime_error("Coordinate shader failed to compile");
+  // The scene owns every GL object (shader, buffers, texture); it is created
+  // after the window, so it is destroyed first on an early return.
+  Mgtt::Rendering::Scene scene;
+  auto shader = Mgtt::Rendering::OpenGlShader::Create(CoordinateShaderPaths());
+  if (shader.err()) {
+    return CubeResult::Err("Coordinate shader: " + shader.error());
+  }
+  scene.shader = std::move(shader).value();
+
+  auto texture = LoadTexture(kTexturePath);
+  if (texture.err()) {
+    return CubeResult::Err(texture.error());
+  }
+  auto node = std::make_shared<Mgtt::Rendering::Node>();
+  node->name = "cube";
+  node->mesh = CreateCubeMesh(texture.value());
+  scene.nodes.push_back(std::move(node));
+  scene.textureMap.emplace(kTexturePath, std::move(texture).value());
+
+  if (auto result = Mgtt::Rendering::SceneUploader{}.Upload(scene);
+      result.err()) {
+    return CubeResult::Err("Upload failed: " + result.error());
   }
 
-  // Vertex data
-  mesh_.vertexPositionAttribs = {
-      glm::vec3(-0.5f, -0.5f, -0.5f), glm::vec3(0.5f, -0.5f, -0.5f),
-      glm::vec3(0.5f, 0.5f, -0.5f),   glm::vec3(0.5f, 0.5f, -0.5f),
-      glm::vec3(-0.5f, 0.5f, -0.5f),  glm::vec3(-0.5f, -0.5f, -0.5f),
+  // Private constructor, so std::make_unique cannot be used.
+  return CubeResult::Ok(std::unique_ptr<RotatingTexturedCube>(
+      new RotatingTexturedCube(std::move(context).value(),
+                               std::move(window).value(), std::move(scene))));
+}
 
-      glm::vec3(-0.5f, -0.5f, 0.5f),  glm::vec3(0.5f, -0.5f, 0.5f),
-      glm::vec3(0.5f, 0.5f, 0.5f),    glm::vec3(0.5f, 0.5f, 0.5f),
-      glm::vec3(-0.5f, 0.5f, 0.5f),   glm::vec3(-0.5f, -0.5f, 0.5f),
-
-      glm::vec3(-0.5f, 0.5f, 0.5f),   glm::vec3(-0.5f, 0.5f, -0.5f),
-      glm::vec3(-0.5f, -0.5f, -0.5f), glm::vec3(-0.5f, -0.5f, -0.5f),
-      glm::vec3(-0.5f, -0.5f, 0.5f),  glm::vec3(-0.5f, 0.5f, 0.5f),
-
-      glm::vec3(0.5f, 0.5f, 0.5f),    glm::vec3(0.5f, 0.5f, -0.5f),
-      glm::vec3(0.5f, -0.5f, -0.5f),  glm::vec3(0.5f, -0.5f, -0.5f),
-      glm::vec3(0.5f, -0.5f, 0.5f),   glm::vec3(0.5f, 0.5f, 0.5f),
-
-      glm::vec3(-0.5f, -0.5f, -0.5f), glm::vec3(0.5f, -0.5f, -0.5f),
-      glm::vec3(0.5f, -0.5f, 0.5f),   glm::vec3(0.5f, -0.5f, 0.5f),
-      glm::vec3(-0.5f, -0.5f, 0.5f),  glm::vec3(-0.5f, -0.5f, -0.5f),
-
-      glm::vec3(-0.5f, 0.5f, -0.5f),  glm::vec3(0.5f, 0.5f, -0.5f),
-      glm::vec3(0.5f, 0.5f, 0.5f),    glm::vec3(0.5f, 0.5f, 0.5f),
-      glm::vec3(-0.5f, 0.5f, 0.5f),   glm::vec3(-0.5f, 0.5f, -0.5f),
-  };
-
-  mesh_.vertexTextureAttribs = {
-      glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(1.0f, 1.0f),
-      glm::vec2(1.0f, 1.0f), glm::vec2(0.0f, 1.0f), glm::vec2(0.0f, 0.0f),
-      glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(1.0f, 1.0f),
-      glm::vec2(1.0f, 1.0f), glm::vec2(0.0f, 1.0f), glm::vec2(0.0f, 0.0f),
-      glm::vec2(1.0f, 0.0f), glm::vec2(1.0f, 1.0f), glm::vec2(0.0f, 1.0f),
-      glm::vec2(0.0f, 1.0f), glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 0.0f),
-      glm::vec2(1.0f, 0.0f), glm::vec2(1.0f, 1.0f), glm::vec2(0.0f, 1.0f),
-      glm::vec2(0.0f, 1.0f), glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 0.0f),
-      glm::vec2(0.0f, 1.0f), glm::vec2(1.0f, 1.0f), glm::vec2(1.0f, 0.0f),
-      glm::vec2(1.0f, 0.0f), glm::vec2(0.0f, 0.0f), glm::vec2(0.0f, 1.0f),
-      glm::vec2(0.0f, 1.0f), glm::vec2(1.0f, 1.0f), glm::vec2(1.0f, 0.0f),
-      glm::vec2(1.0f, 0.0f), glm::vec2(0.0f, 0.0f), glm::vec2(0.0f, 1.0f),
-  };
-
-  // GPU upload
-  const uint32_t kShaderId = shader_.GetProgramId();
-
-  glGenVertexArrays(1, &mesh_.vao);
-  glBindVertexArray(mesh_.vao);
-
-  glGenBuffers(1, &mesh_.pos);
-  glBindBuffer(GL_ARRAY_BUFFER, mesh_.pos);
-  glBufferData(GL_ARRAY_BUFFER,
-               static_cast<GLsizeiptr>(mesh_.vertexPositionAttribs.size() *
-                                       sizeof(glm::vec3)),
-               mesh_.vertexPositionAttribs.data(), GL_STATIC_DRAW);
-  const uint32_t kPosLoc = glGetAttribLocation(kShaderId, "inVertexPosition");
-  glEnableVertexAttribArray(kPosLoc);
-  glVertexAttribPointer(kPosLoc, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3),
-                        nullptr);
-
-  glGenBuffers(1, &mesh_.tex);
-  glBindBuffer(GL_ARRAY_BUFFER, mesh_.tex);
-  glBufferData(GL_ARRAY_BUFFER,
-               static_cast<GLsizeiptr>(mesh_.vertexTextureAttribs.size() *
-                                       sizeof(glm::vec2)),
-               mesh_.vertexTextureAttribs.data(), GL_STATIC_DRAW);
-  const uint32_t kTexLoc =
-      glGetAttribLocation(kShaderId, "inVertexTextureCoordinates");
-  glEnableVertexAttribArray(kTexLoc);
-  glVertexAttribPointer(kTexLoc, 2, GL_FLOAT, GL_FALSE, sizeof(glm::vec2),
-                        nullptr);
-
-  glBindVertexArray(0);
-
-  // Texture
-  mesh_.meshPrimitives.emplace_back();
-  auto& tex = mesh_.meshPrimitives[0].pbrMaterial.baseColorTexture;
-
-  glGenTextures(1, &tex.id);
-  glBindTexture(GL_TEXTURE_2D, tex.id);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                  GL_LINEAR_MIPMAP_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-  const std::string kTexturePath = "assets/texture/surgery.jpg";
-  tex.data = stbi_load(kTexturePath.c_str(), &tex.width, &tex.height,
-                       &tex.nrComponents, 0);
-  if (tex.data == nullptr) {
-    throw std::runtime_error("Failed to load texture: " + kTexturePath);
-  }
-
-  const GLenum kFormat = (tex.nrComponents == 4) ? GL_RGBA : GL_RGB;
-  glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(kFormat), tex.width,
-               tex.height, 0, kFormat, GL_UNSIGNED_BYTE, tex.data);
-  glGenerateMipmap(GL_TEXTURE_2D);
-
-  stbi_image_free(tex.data);
-  tex.data = nullptr;
-
-  if (auto result = shader_.Use(); result.err()) {
-    std::cerr << "Shader not ready: " << result.error() << "\n";
-    return;
-  }
-  shader_.SetInt("textureMap", 0);
-
-  int fbWidth = 0;
-  int fbHeight = 0;
-  glfwGetFramebufferSize(window_->GetWindow(), &fbWidth, &fbHeight);
+RotatingTexturedCube::RotatingTexturedCube(Mgtt::Window::GlfwContext&& context,
+                                           Mgtt::Window::GlfwWindow&& window,
+                                           Mgtt::Rendering::Scene&& scene)
+    : glfwContext_(std::move(context)),
+      window_(std::move(window)),
+      scene_(std::move(scene)) {
+  window_.SetFramebufferSizeCallback(FramebufferSizeCallback);
+  auto [fbWidth, fbHeight] = window_.GetFramebufferSize();
   glViewport(0, 0, fbWidth, fbHeight);
 }
 
 // Render loop
 
-void RotatingTexturedCube::Render() {
+void RotatingTexturedCube::Run() {
 #ifndef __EMSCRIPTEN__
-  while (!window_->WindowShouldClose()) {
+  while (!window_.WindowShouldClose()) {
+    RenderFrame();
+  }
 #else
-  windowWidth_ = static_cast<float>(CanvasGetWidth());
-  windowHeight_ = static_cast<float>(CanvasGetHeight());
-  window_->SetWindowSize(windowWidth_, windowHeight_);
+  RenderFrame();  // the browser drives the loop
 #endif
-    ProcessInput();
+}
 
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D,
-                  mesh_.meshPrimitives[0].pbrMaterial.baseColorTexture.id);
-
-    if (auto result = shader_.Use(); result.err()) {
-      std::cerr << "Shader not ready: " << result.error() << "\n";
-      return;
+void RotatingTexturedCube::RenderFrame() {
+#ifdef __EMSCRIPTEN__
+  const int kCanvasWidth = CanvasGetWidth();
+  const int kCanvasHeight = CanvasGetHeight();
+  if (kCanvasWidth > 0 && kCanvasHeight > 0) {
+    if (auto result =
+            window_.SetWindowSize(static_cast<uint32_t>(kCanvasWidth),
+                                  static_cast<uint32_t>(kCanvasHeight));
+        result.err()) {
+      std::cerr << result.error() << '\n';
     }
-
-    auto [width, height] = window_->GetWindowSize();
-    matrices_.model =
-        glm::rotate(glm::mat4(1.0f), static_cast<float>(glfwGetTime()),
-                    glm::vec3(0.5f, 1.0f, 0.0f));
-    matrices_.view =
-        glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f));
-    matrices_.projection = glm::perspective(
-        glm::radians(45.0f),
-        static_cast<float>(width) / static_cast<float>(height), 0.1f, 1000.0f);
-    matrices_.mvp = matrices_.projection * matrices_.view * matrices_.model;
-
-    shader_.SetMat4("mvp", matrices_.mvp);
-    glBindVertexArray(mesh_.vao);
-    glDrawArrays(GL_TRIANGLES, 0, 36);
-    glBindVertexArray(0);
-
-    window_->SwapBuffersAndPollEvents();
-#ifndef __EMSCRIPTEN__
   }
 #endif
+  ProcessInput();
+
+  auto [width, height] = window_.GetWindowSize();
+  if (width <= 0 || height <= 0) {
+    // Minimised: nothing to draw, avoid a zero aspect ratio.
+    window_.SwapBuffersAndPollEvents();
+    return;
+  }
+
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  if (auto result = scene_.shader.Use(); result.err()) {
+    std::cerr << "Shader not ready: " << result.error() << '\n';
+    return;
+  }
+  scene_.shader.SetInt("textureMap", 0);
+
+  const Mgtt::Rendering::Mesh& mesh = *scene_.nodes.front()->mesh;
+  const Mgtt::Rendering::MeshPrimitive& primitive = mesh.meshPrimitives.front();
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, primitive.pbrMaterial.baseColorTexture.id);
+
+  matrices_.model =
+      glm::rotate(glm::mat4(1.0f), static_cast<float>(glfwGetTime()),
+                  glm::vec3(0.5f, 1.0f, 0.0f));
+  matrices_.view =
+      glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f));
+  matrices_.projection = glm::perspective(
+      glm::radians(45.0f),
+      static_cast<float>(width) / static_cast<float>(height), 0.1f, 1000.0f);
+  matrices_.mvp = matrices_.projection * matrices_.view * matrices_.model;
+  scene_.shader.SetMat4("mvp", matrices_.mvp);
+
+  glBindVertexArray(mesh.vao);
+  glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(primitive.indexCount),
+                 GL_UNSIGNED_INT, nullptr);
+  glBindVertexArray(0);
+
+  window_.SwapBuffersAndPollEvents();
 }
 
 // Input / callbacks
 
 void RotatingTexturedCube::ProcessInput() {
-  if (glfwGetKey(window_->GetWindow(), GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-    glfwSetWindowShouldClose(window_->GetWindow(), 1);
+  if (glfwGetKey(window_.GetWindow(), GLFW_KEY_ESCAPE) == GLFW_PRESS) {
+    glfwSetWindowShouldClose(window_.GetWindow(), GLFW_TRUE);
   }
 }
 
-void RotatingTexturedCube::FramebufferSizeCallback(GLFWwindow*, int32_t width,
-                                                   int32_t height) {
+void RotatingTexturedCube::FramebufferSizeCallback(GLFWwindow*, int width,
+                                                   int height) {
   glViewport(0, 0, width, height);
 }
 
@@ -244,20 +279,25 @@ void RotatingTexturedCube::FramebufferSizeCallback(GLFWwindow*, int32_t width,
 
 // Entry point
 
-int main() {
-  try {
-#ifndef __EMSCRIPTEN__
-    Mgtt::Apps::RotatingTexturedCube cube;
-    cube.Render();
-#else
-    static Mgtt::Apps::RotatingTexturedCube* instance =
-        new Mgtt::Apps::RotatingTexturedCube();
-    emscripten_set_main_loop([]() { instance->Render(); }, 0, 1);
+#ifdef __EMSCRIPTEN__
+namespace {
+std::unique_ptr<Mgtt::Apps::RotatingTexturedCube> gCube;
+void EmscriptenMainLoop() { gCube->Run(); }
+}  // namespace
 #endif
-  } catch (const std::exception& ex) {
-    std::cerr << ex.what() << '\n';
-    return 1;
+
+int main() {
+  auto cube = Mgtt::Apps::RotatingTexturedCube::Create();
+  if (cube.err()) {
+    std::cerr << cube.error() << '\n';
+    return EXIT_FAILURE;
   }
-  return 0;
+#ifndef __EMSCRIPTEN__
+  cube.value()->Run();
+#else
+  gCube = std::move(cube).value();
+  emscripten_set_main_loop(&EmscriptenMainLoop, 0, 1);
+#endif
+  return EXIT_SUCCESS;
 }
 #endif

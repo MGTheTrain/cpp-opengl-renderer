@@ -23,9 +23,21 @@
 #ifdef MGTT_OPENGL_VIEWER
 #include <opengl-viewer.h>
 
+#ifndef __EMSCRIPTEN__
+#include <nfd.h>
+#endif
+
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
+#include <utils.h>
+
+#include <cstdlib>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <iostream>
-#include <stdexcept>
 #include <string>
+#include <utility>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -35,6 +47,20 @@ EM_JS(void, ResizeCanvas, (), { resizeCanvas(); });
 #endif
 
 namespace Mgtt::Apps {
+
+namespace {
+
+using Mgtt::Common::Result;
+
+constexpr uint32_t kInitialWidth = 1000;
+constexpr uint32_t kInitialHeight = 1000;
+constexpr std::string_view kDefaultScene =
+    "assets/scenes/texture-cat/texture-cat-plane.usda";
+// constexpr std::string_view kDefaultScene =
+//     "assets/scenes/water-bottle/WaterBottle.gltf";
+constexpr std::string_view kDefaultEnvironment = "assets/texture/surgery.jpg";
+
+}  // namespace
 
 // PbrUniforms::Cache
 void PbrUniforms::Cache(uint32_t id) noexcept {
@@ -68,8 +94,7 @@ void PbrUniforms::Cache(uint32_t id) noexcept {
 }
 
 // Platform constants
-std::pair<std::string_view, std::string_view>
-OpenGlViewer::Platform::PbrShaderPaths() noexcept {
+Mgtt::Rendering::ShaderPaths OpenGlViewer::Platform::PbrShaderPaths() noexcept {
 #ifdef __EMSCRIPTEN__
   return {"assets/shader/es/pbr.vert", "assets/shader/es/pbr.frag"};
 #else
@@ -77,7 +102,7 @@ OpenGlViewer::Platform::PbrShaderPaths() noexcept {
 #endif
 }
 
-std::pair<std::string_view, std::string_view>
+Mgtt::Rendering::ShaderPaths
 OpenGlViewer::Platform::Eq2CubeMapPaths() noexcept {
 #ifdef __EMSCRIPTEN__
   return {"assets/shader/es/eq2CubeMap.vert",
@@ -88,8 +113,7 @@ OpenGlViewer::Platform::Eq2CubeMapPaths() noexcept {
 #endif
 }
 
-std::pair<std::string_view, std::string_view>
-OpenGlViewer::Platform::BrdfLutPaths() noexcept {
+Mgtt::Rendering::ShaderPaths OpenGlViewer::Platform::BrdfLutPaths() noexcept {
 #ifdef __EMSCRIPTEN__
   return {"assets/shader/es/genBrdf.vert", "assets/shader/es/genBrdf.frag"};
 #else
@@ -97,8 +121,7 @@ OpenGlViewer::Platform::BrdfLutPaths() noexcept {
 #endif
 }
 
-std::pair<std::string_view, std::string_view>
-OpenGlViewer::Platform::EnvMapPaths() noexcept {
+Mgtt::Rendering::ShaderPaths OpenGlViewer::Platform::EnvMapPaths() noexcept {
 #ifdef __EMSCRIPTEN__
   return {"assets/shader/es/envMap.vert", "assets/shader/es/envMap.frag"};
 #else
@@ -114,154 +137,202 @@ const char* OpenGlViewer::Platform::ImGuiGlslVersion() noexcept {
 #endif
 }
 
-// Construction / destruction
-OpenGlViewer::OpenGlViewer()
-    : gltfSceneImporter_(
-          std::make_unique<Mgtt::Rendering::GltfSceneImporter>()),
-      sceneUploader_(std::make_unique<Mgtt::Rendering::SceneUploader>()),
-      textureManager_(std::make_unique<Mgtt::Rendering::TextureManager>()),
-      usdSceneImporter_(std::make_unique<Mgtt::Rendering::UsdSceneImporter>()) {
-  glfwContext_ = std::make_unique<Mgtt::Window::GlfwContext>();
-  window_ = std::make_unique<Mgtt::Window::GlfwWindow>("opengl-viewer",
-                                                       windowW_, windowH_);
-  window_->SetFramebufferSizeCallback(FramebufferSizeCallback);
+// Creation / destruction
+Result<std::unique_ptr<OpenGlViewer>> OpenGlViewer::Create() {
+  using ViewerResult = Result<std::unique_ptr<OpenGlViewer>>;
 
-  InitGl();
-  InitImGui();
-  LoadDefaultScene();
-  LoadDefaultIbl();
+  auto context = Mgtt::Window::GlfwContext::Create();
+  if (context.err()) {
+    return ViewerResult::Err(context.error());
+  }
+  auto window = Mgtt::Window::GlfwWindow::Create(
+      context.value(), "opengl-viewer", kInitialWidth, kInitialHeight);
+  if (window.err()) {
+    return ViewerResult::Err(window.error());
+  }
 
-  int fbW = 0;
-  int fbH = 0;
-  glfwGetFramebufferSize(window_->GetWindow(), &fbW, &fbH);
-  glViewport(0, 0, fbW, fbH);
-}
-
-OpenGlViewer::~OpenGlViewer() {
-  gltfSceneImporter_->Clear(scene_);
-  textureManager_->Clear(ibl_);
-  ImGui_ImplOpenGL3_Shutdown();
-  ImGui_ImplGlfw_Shutdown();
-  ImGui::DestroyContext();
-}
-
-// Initialisation
-void OpenGlViewer::InitGl() {
 #ifndef __EMSCRIPTEN__
+  glewExperimental = GL_TRUE;  // needed for core profiles
   if (glewInit() != GLEW_OK) {
-    throw std::runtime_error("GLEW init failed");
+    return ViewerResult::Err("GLEW init failed");
   }
 #endif
   glEnable(GL_DEPTH_TEST);
 
-  if (auto r = scene_.shader.Compile(Platform::PbrShaderPaths()); r.err()) {
-    throw std::runtime_error("PBR shader: " + r.error());
+  // GL objects are created after the window, so on an early return they are
+  // destroyed first, while the context still exists.
+  auto pbrShader =
+      Mgtt::Rendering::OpenGlShader::Create(Platform::PbrShaderPaths());
+  if (pbrShader.err()) {
+    return ViewerResult::Err("PBR shader: " + pbrShader.error());
   }
-  uniforms_.Cache(scene_.shader.GetProgramId());
+  auto ibl = Mgtt::Rendering::RenderTexturesContainer::Create(
+      Platform::Eq2CubeMapPaths(), Platform::BrdfLutPaths(),
+      Platform::EnvMapPaths());
+  if (ibl.err()) {
+    return ViewerResult::Err("IBL: " + ibl.error());
+  }
 
-  ibl_ = Mgtt::Rendering::RenderTexturesContainer(Platform::Eq2CubeMapPaths(),
-                                                  Platform::BrdfLutPaths(),
-                                                  Platform::EnvMapPaths());
+  // Private constructor, so std::make_unique cannot be used.
+  std::unique_ptr<OpenGlViewer> viewer(
+      new OpenGlViewer(std::move(context).value(), std::move(window).value(),
+                       std::move(pbrShader).value(), std::move(ibl).value()));
+
+  if (auto result = viewer->InitImGui(); result.err()) {
+    return ViewerResult::Err(result.error());
+  }
+  if (auto result = viewer->LoadDefaultIbl(); result.err()) {
+    return ViewerResult::Err(result.error());
+  }
+  // A broken default scene should not stop the viewer: another one can be
+  // picked from the UI.
+  if (auto result = viewer->LoadScene(kDefaultScene); result.err()) {
+    std::cerr << result.error() << '\n';
+  }
+  return ViewerResult::Ok(std::move(viewer));
 }
 
-void OpenGlViewer::InitImGui() {
+OpenGlViewer::OpenGlViewer(Mgtt::Window::GlfwContext&& context,
+                           Mgtt::Window::GlfwWindow&& window,
+                           Mgtt::Rendering::OpenGlShader&& pbrShader,
+                           Mgtt::Rendering::RenderTexturesContainer&& ibl)
+    : glfwContext_(std::move(context)),
+      window_(std::move(window)),
+      ibl_(std::move(ibl)) {
+  scene_.shader = std::move(pbrShader);
+  uniforms_.Cache(scene_.shader.GetProgramId());
+
+  window_.SetFramebufferSizeCallback(FramebufferSizeCallback);
+  auto [fbWidth, fbHeight] = window_.GetFramebufferSize();
+  glViewport(0, 0, fbWidth, fbHeight);
+}
+
+OpenGlViewer::~OpenGlViewer() {
+  // GL resources (scene_, ibl_) are released by their destructors, which run
+  // after this body and before window_ and glfwContext_ are destroyed.
+  if (imguiInitialized_) {
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+  }
+}
+
+// Initialisation
+Result<void> OpenGlViewer::InitImGui() {
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
-  ImGui_ImplGlfw_InitForOpenGL(window_->GetWindow(), true);
-  ImGui_ImplOpenGL3_Init(Platform::ImGuiGlslVersion());
+  if (!ImGui_ImplGlfw_InitForOpenGL(window_.GetWindow(), true)) {
+    ImGui::DestroyContext();
+    return Result<void>::Err("ImGui GLFW backend init failed");
+  }
+  if (!ImGui_ImplOpenGL3_Init(Platform::ImGuiGlslVersion())) {
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    return Result<void>::Err("ImGui OpenGL3 backend init failed");
+  }
+  imguiInitialized_ = true;
 #ifdef __EMSCRIPTEN__
   ResizeCanvas();
 #endif
+  return Result<void>::Ok();
 }
 
-void OpenGlViewer::LoadDefaultScene() {
-  // const std::string_view kPath =
-  // "assets/scenes/water-bottle/WaterBottle.gltf";
-  const std::string_view kPath =
-      "assets/scenes/texture-cat/texture-cat-plane.usda";
-
-  auto hasSuffix = [](std::string_view s, std::string_view suffix) -> bool {
-    return s.size() >= suffix.size() &&
-           s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-  };
-  const bool kIsUsd = hasSuffix(kPath, ".usd") || hasSuffix(kPath, ".USD") ||
-                      hasSuffix(kPath, ".usda") || hasSuffix(kPath, ".USDA") ||
-                      hasSuffix(kPath, ".usdc") || hasSuffix(kPath, ".USDC") ||
-                      hasSuffix(kPath, ".usdz") || hasSuffix(kPath, ".USDZ");
-  if (kIsUsd) {
-    if (auto r = usdSceneImporter_->Load(scene_, kPath); r.err()) {
-      std::cerr << "USD load failed: " << r.error() << '\n';
-      return;
-    }
-  } else {
-    if (auto r = gltfSceneImporter_->Load(scene_, kPath); r.err()) {
-      std::cerr << "glTF load failed: " << r.error() << '\n';
-      return;
-    }
+Result<void> OpenGlViewer::LoadDefaultIbl() {
+  if (auto result = textureManager_.LoadFromHdr(ibl_, kDefaultEnvironment);
+      result.err()) {
+    return Result<void>::Err("HDR load: " + result.error());
   }
-
-  if (auto r = sceneUploader_->Upload(scene_); r.err()) {
-    std::cerr << "Upload failed: " << r.error() << '\n';
+  if (auto result = textureManager_.LoadBrdfLut(ibl_); result.err()) {
+    return Result<void>::Err("BRDF LUT: " + result.error());
   }
+  return Result<void>::Ok();
 }
 
-void OpenGlViewer::LoadDefaultIbl() {
-  if (auto r = textureManager_->LoadFromHdr(ibl_, "assets/texture/surgery.jpg");
-      r.err()) {
-    throw std::runtime_error("HDR load: " + r.error());
+Mgtt::Rendering::ISceneImporter* OpenGlViewer::ImporterFor(
+    std::string_view path) {
+  if (Mgtt::Rendering::HasExtension(path,
+                                    {".usd", ".usda", ".usdc", ".usdz"})) {
+    return &usdSceneImporter_;
   }
-  if (auto r = textureManager_->LoadBrdfLut(ibl_); r.err()) {
-    throw std::runtime_error("BRDF LUT: " + r.error());
+  if (Mgtt::Rendering::HasExtension(path, {".gltf", ".glb"})) {
+    return &gltfSceneImporter_;
   }
+  return nullptr;
+}
+
+Result<void> OpenGlViewer::LoadScene(std::string_view path) {
+  Mgtt::Rendering::ISceneImporter* importer = ImporterFor(path);
+  if (importer == nullptr) {
+    return Result<void>::Err("Unsupported scene format: " + std::string(path));
+  }
+  // On failure Load leaves scene_ untouched, so the previous scene stays.
+  if (auto result = importer->Load(scene_, path); result.err()) {
+    return Result<void>::Err("Load failed: " + result.error());
+  }
+  if (auto result = sceneUploader_.Upload(scene_); result.err()) {
+    return Result<void>::Err("Upload failed: " + result.error());
+  }
+
+  scaleIblAmbient_ = 1.0f;
+  showEnvMap_ = false;
+  transform_ = {};
+  return Result<void>::Ok();
 }
 
 // Run loop
 void OpenGlViewer::Run() {
 #ifndef __EMSCRIPTEN__
-  while (!window_->WindowShouldClose()) {
+  while (!window_.WindowShouldClose()) {
     RenderFrame();
   }
 #else
-  // Emscripten: single-frame entry; caller sets up the loop.
+  // Emscripten: single-frame entry; the browser drives the loop.
   RenderFrame();
 #endif
 }
 
 void OpenGlViewer::RenderFrame() {
 #ifdef __EMSCRIPTEN__
-  windowW_ = static_cast<float>(CanvasGetWidth());
-  windowH_ = static_cast<float>(CanvasGetHeight());
-  window_->SetWindowSize(windowW_, windowH_);
+  const int kCanvasWidth = CanvasGetWidth();
+  const int kCanvasHeight = CanvasGetHeight();
+  if (kCanvasWidth > 0 && kCanvasHeight > 0) {
+    if (auto result =
+            window_.SetWindowSize(static_cast<uint32_t>(kCanvasWidth),
+                                  static_cast<uint32_t>(kCanvasHeight));
+        result.err()) {
+      std::cerr << result.error() << '\n';
+    }
+  }
 #endif
+
+  auto [width, height] = window_.GetWindowSize();
+  if (width <= 0 || height <= 0) {
+    // Minimised: nothing to draw, avoid a zero aspect ratio.
+    window_.SwapBuffersAndPollEvents();
+    return;
+  }
 
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  UpdateMatrices();
+  UpdateMatrices(width, height);
 
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplGlfw_NewFrame();
   ImGui::NewFrame();
 
-  auto [scrW, scrH] = window_->GetWindowSize();
-  ImGui::SetNextWindowSize(
-      ImVec2(static_cast<float>(scrW) * 0.3f, static_cast<float>(scrH)));
-  ImGui::SetNextWindowPos(ImVec2(static_cast<float>(scrW) * 0.7f, 0.0f));
-
   RenderScene();
   RenderEnvMap();
-  RenderUi();
+  RenderUi(width, height);
   EndFrame();
 }
 
 // Per-frame pipeline steps
-void OpenGlViewer::UpdateMatrices() {
-  auto [w, h] = window_->GetWindowSize();
-
+void OpenGlViewer::UpdateMatrices(int width, int height) {
   matrices_.view = glm::translate(glm::mat4(1.0f), cameraPos_);
   matrices_.projection = glm::perspective(
-      glm::radians(45.0f), static_cast<float>(w) / static_cast<float>(h), 0.1f,
-      1000.0f);
+      glm::radians(45.0f),
+      static_cast<float>(width) / static_cast<float>(height), 0.1f, 1000.0f);
 
   const glm::vec3 kOffset = -scene_.aabb.center + transform_.translation;
 
@@ -284,14 +355,15 @@ void OpenGlViewer::UpdateMatrices() {
 
 void OpenGlViewer::RenderScene() {
   if (auto result = scene_.shader.Use(); result.err()) {
-    std::cerr << "Shader not ready: " << result.error() << "\n";
+    std::cerr << "Shader not ready: " << result.error() << '\n';
     return;
   }
 
-  glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, &matrices_.model[0][0]);
-  glUniformMatrix4fv(uniforms_.mvp, 1, GL_FALSE, &scene_.mvp[0][0]);
-  glUniform3fv(uniforms_.lightPosition, 1, &cameraPos_[0]);
-  glUniform3fv(uniforms_.cameraPosition, 1, &cameraPos_[0]);
+  glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE,
+                     glm::value_ptr(matrices_.model));
+  glUniformMatrix4fv(uniforms_.mvp, 1, GL_FALSE, glm::value_ptr(scene_.mvp));
+  glUniform3fv(uniforms_.lightPosition, 1, glm::value_ptr(cameraPos_));
+  glUniform3fv(uniforms_.cameraPosition, 1, glm::value_ptr(cameraPos_));
   glUniform1f(uniforms_.scaleIblAmbient, scaleIblAmbient_);
 
   glUniform1i(uniforms_.samplerEnvMap, static_cast<int>(TextureSlot::EnvMap));
@@ -307,7 +379,7 @@ void OpenGlViewer::RenderScene() {
   glBindTexture(GL_TEXTURE_2D, ibl_.brdfLutTextureId);
 
   for (const auto& node : scene_.nodes) {
-    TraverseNode(node);
+    TraverseNode(*node);
   }
 }
 
@@ -318,17 +390,13 @@ void OpenGlViewer::RenderEnvMap() {
 
   glDepthFunc(GL_LEQUAL);
   if (auto result = ibl_.envMapShader.Use(); result.err()) {
-    std::cerr << "Shader not ready: " << result.error() << "\n";
+    std::cerr << "Shader not ready: " << result.error() << '\n';
+    glDepthFunc(GL_LESS);
     return;
   }
-  glUniformMatrix4fv(
-      glGetUniformLocation(ibl_.envMapShader.GetProgramId(), "projection"), 1,
-      GL_FALSE, &matrices_.projection[0][0]);
-  glUniformMatrix4fv(
-      glGetUniformLocation(ibl_.envMapShader.GetProgramId(), "view"), 1,
-      GL_FALSE, &matrices_.view[0][0]);
-  glUniform1i(glGetUniformLocation(ibl_.envMapShader.GetProgramId(), "envMap"),
-              0);
+  ibl_.envMapShader.SetMat4("projection", matrices_.projection);
+  ibl_.envMapShader.SetMat4("view", matrices_.view);
+  ibl_.envMapShader.SetInt("envMap", 0);
 
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_CUBE_MAP, ibl_.cubeMapTextureId);
@@ -338,7 +406,11 @@ void OpenGlViewer::RenderEnvMap() {
   glDepthFunc(GL_LESS);
 }
 
-void OpenGlViewer::RenderUi() {
+void OpenGlViewer::RenderUi(int width, int height) {
+  ImGui::SetNextWindowSize(
+      ImVec2(static_cast<float>(width) * 0.3f, static_cast<float>(height)));
+  ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.7f, 0.0f));
+
   ImGui::Begin("Settings");
   if (ImGui::BeginTabBar("Settings")) {
     PanelScene();
@@ -352,33 +424,34 @@ void OpenGlViewer::RenderUi() {
 
 void OpenGlViewer::EndFrame() {
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-  window_->SwapBuffersAndPollEvents();
+  window_.SwapBuffersAndPollEvents();
 }
 
 // Scene traversal
-void OpenGlViewer::TraverseNode(
-    const std::shared_ptr<Mgtt::Rendering::Node>& node) const {
-  RenderMesh(node);
-  for (const auto& child : node->children) {
-    TraverseNode(child);
+void OpenGlViewer::TraverseNode(const Mgtt::Rendering::Node& node) const {
+  if (node.mesh != nullptr) {
+    RenderMesh(*node.mesh);
+  }
+  for (const auto& child : node.children) {
+    TraverseNode(*child);
   }
 }
 
-void OpenGlViewer::RenderMesh(
-    const std::shared_ptr<Mgtt::Rendering::Node>& node) const {
-  if (node->mesh == nullptr) {
-    return;
+void OpenGlViewer::RenderMesh(const Mgtt::Rendering::Mesh& mesh) const {
+  if (mesh.vao == 0) {
+    return;  // not uploaded (e.g. the upload failed)
   }
 
-  glUniformMatrix4fv(uniforms_.matrix, 1, GL_FALSE, &node->mesh->matrix[0][0]);
+  glUniformMatrix4fv(uniforms_.matrix, 1, GL_FALSE,
+                     glm::value_ptr(mesh.matrix));
 
-  for (const auto& prim : node->mesh->meshPrimitives) {
+  for (const auto& prim : mesh.meshPrimitives) {
     BindMeshTextures(prim.pbrMaterial);
 
     glUniform4fv(uniforms_.baseColorFactor, 1,
-                 &prim.pbrMaterial.baseColorTexture.color[0]);
+                 glm::value_ptr(prim.pbrMaterial.baseColorTexture.color));
     glUniform3fv(uniforms_.emissiveFactor, 1,
-                 &prim.pbrMaterial.emissiveTexture.color[0]);
+                 glm::value_ptr(prim.pbrMaterial.emissiveTexture.color));
     glUniform1f(uniforms_.occlusionFactor,
                 prim.pbrMaterial.occlusionTexture.strength);
     glUniform1f(uniforms_.metallicFactor,
@@ -388,7 +461,7 @@ void OpenGlViewer::RenderMesh(
     glUniform1i(uniforms_.alphaMaskSet, 1);
     glUniform1f(uniforms_.alphaMaskCutoff, prim.pbrMaterial.alphaCutoff);
 
-    glBindVertexArray(node->mesh->vao);
+    glBindVertexArray(mesh.vao);
     glDrawElements(
         GL_TRIANGLES, static_cast<GLsizei>(prim.indexCount), GL_UNSIGNED_INT,
         // NOLINTNEXTLINE(performance-no-int-to-ptr)
@@ -399,8 +472,8 @@ void OpenGlViewer::RenderMesh(
 
 void OpenGlViewer::BindMeshTextures(
     const Mgtt::Rendering::PbrMaterial& mat) const {
-  auto bind = [&](uint32_t texId, TextureSlot slot, GLint flagLoc,
-                  GLint samplerLoc) {
+  auto bind = [](uint32_t texId, TextureSlot slot, GLint flagLoc,
+                 GLint samplerLoc) {
     const bool kHas = texId > 0;
     glUniform1i(flagLoc, kHas ? 1 : 0);
     if (!kHas) {
@@ -431,16 +504,19 @@ void OpenGlViewer::PanelScene() {
 #ifndef __EMSCRIPTEN__
   if (ImGui::Button("Select glTF or USD scene")) {
     NFD_Init();
-    nfdu8filteritem_t filters[2] = {{"3D Models", "gltf,usd,usda,usdc,usdz"}};
+    nfdu8filteritem_t filters[1] = {
+        {"3D Models", "gltf,glb,usd,usda,usdc,usdz"}};
     nfdopendialogu8args_t args{};
     args.filterList = filters;
     args.filterCount = 1;
     nfdu8char_t* selectedPath = nullptr;
     if (NFD_OpenDialogU8_With(&selectedPath, &args) == NFD_OKAY) {
-      ReloadScene(selectedPath);
+      if (auto result = LoadScene(selectedPath); result.err()) {
+        std::cerr << result.error() << '\n';
+      }
       NFD_FreePathU8(selectedPath);
-    } else if (const char* e = NFD_GetError(); e) {
-      std::cerr << e << '\n';
+    } else if (const char* error = NFD_GetError(); error != nullptr) {
+      std::cerr << error << '\n';
     }
     NFD_Quit();
   }
@@ -452,15 +528,13 @@ void OpenGlViewer::PanelTransform() {
   if (!ImGui::BeginTabItem("Model space transformation")) {
     return;
   }
-  ImGui::SliderFloat3("Translation",
-                      reinterpret_cast<float*>(&transform_.translation),
+  ImGui::SliderFloat3("Translation", glm::value_ptr(transform_.translation),
                       -scene_.aabb.scale, scene_.aabb.scale);
   ImGui::Dummy(ImVec2(0, 5));
-  ImGui::SliderFloat3(
-      "Rotation", reinterpret_cast<float*>(&transform_.rotation), 0.0f, 360.0f);
+  ImGui::SliderFloat3("Rotation", glm::value_ptr(transform_.rotation), 0.0f,
+                      360.0f);
   ImGui::Dummy(ImVec2(0, 5));
-  ImGui::SliderFloat3("Scale", reinterpret_cast<float*>(&transform_.scale),
-                      0.01f, 3.0f);
+  ImGui::SliderFloat3("Scale", glm::value_ptr(transform_.scale), 0.01f, 3.0f);
   ImGui::EndTabItem();
 }
 
@@ -476,69 +550,32 @@ void OpenGlViewer::PanelLight() {
 }
 
 // Helpers
-void OpenGlViewer::ReloadScene(std::string_view path) {
-  gltfSceneImporter_->Clear(scene_);
-
-  if (auto r = scene_.shader.Compile(Platform::PbrShaderPaths()); r.err()) {
-    std::cerr << "Shader recompile: " << r.error() << '\n';
-    return;
-  }
-  uniforms_.Cache(scene_.shader.GetProgramId());
-
-  auto hasSuffix = [](std::string_view s, std::string_view suffix) -> bool {
-    return s.size() >= suffix.size() &&
-           s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-  };
-  const bool kIsUsd = hasSuffix(path, ".usd") || hasSuffix(path, ".USD") ||
-                      hasSuffix(path, ".usda") || hasSuffix(path, ".USDA") ||
-                      hasSuffix(path, ".usdc") || hasSuffix(path, ".USDC") ||
-                      hasSuffix(path, ".usdz") || hasSuffix(path, ".USDZ");
-  if (kIsUsd) {
-    if (auto r = usdSceneImporter_->Load(scene_, path); r.err()) {
-      std::cerr << "USD load failed: " << r.error() << '\n';
-      return;
-    }
-  } else {
-    if (auto r = gltfSceneImporter_->Load(scene_, path); r.err()) {
-      std::cerr << "glTF load failed: " << r.error() << '\n';
-      return;
-    }
-  }
-
-  if (auto r = sceneUploader_->Upload(scene_); r.err()) {
-    std::cerr << "Upload failed: " << r.error() << '\n';
-  }
-
-  scaleIblAmbient_ = 1.0f;
-  showEnvMap_ = false;
-  transform_ = {};
-}
-
-void OpenGlViewer::FramebufferSizeCallback(GLFWwindow*, int32_t w, int32_t h) {
-  glViewport(0, 0, w, h);
+void OpenGlViewer::FramebufferSizeCallback(GLFWwindow*, int width, int height) {
+  glViewport(0, 0, width, height);
 }
 
 }  // namespace Mgtt::Apps
 
 // Entry point
 #ifdef __EMSCRIPTEN__
-static Mgtt::Apps::OpenGlViewer* gViewer = nullptr;
+namespace {
+std::unique_ptr<Mgtt::Apps::OpenGlViewer> gViewer;
 void EmscriptenMainLoop() { gViewer->Run(); }
+}  // namespace
 #endif
 
 int main() {
-  try {
-#ifndef __EMSCRIPTEN__
-    Mgtt::Apps::OpenGlViewer viewer;
-    viewer.Run();
-#else
-    gViewer = new Mgtt::Apps::OpenGlViewer();
-    emscripten_set_main_loop(&EmscriptenMainLoop, 0, 1);
-#endif
-  } catch (const std::runtime_error& ex) {
-    std::cerr << ex.what() << '\n';
-    return 1;
+  auto viewer = Mgtt::Apps::OpenGlViewer::Create();
+  if (viewer.err()) {
+    std::cerr << viewer.error() << '\n';
+    return EXIT_FAILURE;
   }
-  return 0;
+#ifndef __EMSCRIPTEN__
+  viewer.value()->Run();
+#else
+  gViewer = std::move(viewer).value();
+  emscripten_set_main_loop(&EmscriptenMainLoop, 0, 1);
+#endif
+  return EXIT_SUCCESS;
 }
 #endif

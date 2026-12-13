@@ -27,15 +27,14 @@
 #else
 #include <GL/glew.h>
 #endif
+
 #include <glfw-context.h>
 #include <glfw-window.h>
-#include <mesh.h>
-#include <opengl-shader.h>
+#include <result.h>
+#include <scene.h>
 
 #include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 #include <memory>
-#include <vector>
 
 namespace Mgtt::Apps {
 
@@ -54,28 +53,45 @@ struct ViewMatrices {
  */
 class RotatingTexturedCube {
  public:
-  RotatingTexturedCube();
-  ~RotatingTexturedCube();
+  /**
+   * @brief Create the window, GL context, shader, texture and cube mesh.
+   *
+   * Returned behind a unique_ptr because the Emscripten main loop keeps a
+   * pointer to the object.
+   *
+   * @return Err if any of these cannot be created.
+   */
+  [[nodiscard]] static Mgtt::Common::Result<
+      std::unique_ptr<RotatingTexturedCube>>
+  Create();
+
+  ~RotatingTexturedCube() = default;
 
   RotatingTexturedCube(const RotatingTexturedCube&) = delete;
   RotatingTexturedCube& operator=(const RotatingTexturedCube&) = delete;
   RotatingTexturedCube(RotatingTexturedCube&&) = delete;
   RotatingTexturedCube& operator=(RotatingTexturedCube&&) = delete;
 
-  void Render();
-  void ProcessInput();
+  /**
+   * @brief Desktop: run until the window closes. Web: render one frame.
+   */
+  void Run();
 
  private:
-  static void FramebufferSizeCallback(GLFWwindow*, int32_t width,
-                                      int32_t height);
+  RotatingTexturedCube(Mgtt::Window::GlfwContext&& context,
+                       Mgtt::Window::GlfwWindow&& window,
+                       Mgtt::Rendering::Scene&& scene);
 
-  std::unique_ptr<Mgtt::Window::GlfwContext> glfwContext_;
-  std::unique_ptr<Mgtt::Window::GlfwWindow> window_;
-  Mgtt::Rendering::OpenGlShader shader_;
+  void RenderFrame();
+  void ProcessInput();
+  static void FramebufferSizeCallback(GLFWwindow*, int width, int height);
+
+  // Declaration order matters: scene_ (shader, mesh, texture) is destroyed
+  // before the window and its GL context.
+  Mgtt::Window::GlfwContext glfwContext_;
+  Mgtt::Window::GlfwWindow window_;
+  Mgtt::Rendering::Scene scene_;
   ViewMatrices matrices_{};
-  Mgtt::Rendering::Mesh mesh_;
-  float windowWidth_{1000.0f};
-  float windowHeight_{1000.0f};
 };
 
 }  // namespace Mgtt::Apps
