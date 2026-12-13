@@ -20,15 +20,22 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#pragma once
+
 namespace Mgtt::Window {
 
 /**
  * @brief Interface for a generic window.
+ *
+ * Copy/move are protected (C++ Core Guidelines C.67) so a derived object
+ * cannot be sliced through an IWindow& while derived types can still be
+ * movable.
  */
 class IWindow {
  public:
   virtual ~IWindow() = default;
 
+ protected:
   IWindow() = default;
   IWindow(const IWindow&) = delete;
   IWindow& operator=(const IWindow&) = delete;

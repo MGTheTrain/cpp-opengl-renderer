@@ -25,117 +25,200 @@
 #include <glfw-window.h>
 #include <gtest/gtest.h>
 
-#include <memory>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <string>
+#include <utility>
 
 namespace Mgtt::Window::Test {
 
-class GlfwWindowTest : public ::testing::Test {
- public:
-  static std::unique_ptr<Mgtt::Window::GlfwContext> glfwContext;
-  static std::unique_ptr<Mgtt::Window::GlfwWindow> glfwWindow;
+namespace {
 
+constexpr uint32_t kWidth = 800;
+constexpr uint32_t kHeight = 600;
+
+// SetWindowSize is a request: X11/Wayland window managers apply it
+// asynchronously. Pump events until it takes effect or ~0.5 s pass.
+bool WaitForWindowSize(const GlfwWindow& window, int width, int height) {
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    auto [currentWidth, currentHeight] = window.GetWindowSize();
+    if (currentWidth == width && currentHeight == height) {
+      return true;
+    }
+    glfwWaitEventsTimeout(0.01);
+  }
+  return false;
+}
+
+void KeyCallback(GLFWwindow*, int, int, int, int) {}
+void ScrollCallback(GLFWwindow*, double, double) {}
+void FramebufferSizeCallback(GLFWwindow*, int, int) {}
+
+}  // namespace
+
+class GlfwWindowTest : public ::testing::Test {
  protected:
-  void SetUp() override {
-    if (!glfwContext) {
-      GTEST_SKIP() << "GlfwContext failed to initialise — skipping";
+  // Created here instead of during static initialisation: a missing display
+  // becomes a skip instead of std::terminate before main().
+  static void SetUpTestSuite() {
+    auto result = GlfwContext::Create();
+    if (result.err()) {
+      initError = result.error();
+      return;
     }
-    if (!glfwWindow) {
-      GTEST_SKIP() << "GlfwWindow failed to initialise — skipping";
-    }
+    context.emplace(std::move(result.value()));
   }
 
-  static void FramebufferSizeCallback(GLFWwindow*, int32_t, int32_t) {}
-  static void ScrollCallback(GLFWwindow*, double, double) {}
-  static void KeyCallback(GLFWwindow*, int32_t, int32_t, int32_t, int32_t) {}
+  static void TearDownTestSuite() { context.reset(); }
+
+  // Each test gets its own window so tests are independent of execution
+  // order (--gtest_shuffle) and of resizes done by other tests.
+  void SetUp() override {
+    if (!context) {
+      GTEST_SKIP() << "GLFW unavailable: " << initError;
+    }
+    auto result = GlfwWindow::Create(*context, "test-window", kWidth, kHeight);
+    ASSERT_TRUE(result.ok()) << result.error();
+    window.emplace(std::move(result.value()));
+  }
+
+  inline static std::optional<GlfwContext> context;
+  inline static std::string initError;
+  std::optional<GlfwWindow> window;
 };
 
-std::unique_ptr<Mgtt::Window::GlfwContext> GlfwWindowTest::glfwContext =
-    std::make_unique<Mgtt::Window::GlfwContext>();
-std::unique_ptr<Mgtt::Window::GlfwWindow> GlfwWindowTest::glfwWindow =
-    std::make_unique<Mgtt::Window::GlfwWindow>("test-window", 800, 600);
+// --- Creation ---------------------------------------------------------------
 
-TEST_F(GlfwWindowTest, GetWindow) {
-  RecordProperty("Test Description", "GetWindow returns a non-null pointer");
-  RecordProperty("Expected Result", "Pointer is non-null");
-  EXPECT_NE(glfwWindow->GetWindow(), nullptr);
+TEST_F(GlfwWindowTest, CreateReturnsValidHandleAndMakesContextCurrent) {
+  EXPECT_NE(window->GetWindow(), nullptr);
+  EXPECT_EQ(glfwGetCurrentContext(), window->GetWindow());
 }
 
-TEST_F(GlfwWindowTest, SetFramebufferSizeCallback) {
-  RecordProperty("Test Description",
-                 "SetFramebufferSizeCallback does not throw");
-  RecordProperty("Expected Result", "No exception");
-  glfwWindow->SetFramebufferSizeCallback(FramebufferSizeCallback);
+TEST_F(GlfwWindowTest, CreateRejectsZeroDimensions) {
+  EXPECT_TRUE(GlfwWindow::Create(*context, "w", 0, kHeight).err());
+  EXPECT_TRUE(GlfwWindow::Create(*context, "w", kWidth, 0).err());
 }
 
-TEST_F(GlfwWindowTest, SetScrollCallback) {
-  RecordProperty("Test Description", "SetScrollCallback does not throw");
-  RecordProperty("Expected Result", "No exception");
-  glfwWindow->SetScrollCallback(ScrollCallback);
+TEST_F(GlfwWindowTest, CreateRejectsDimensionsAboveIntMax) {
+  constexpr auto kTooLarge = std::numeric_limits<uint32_t>::max();
+  EXPECT_TRUE(GlfwWindow::Create(*context, "w", kTooLarge, kHeight).err());
+  EXPECT_TRUE(GlfwWindow::Create(*context, "w", kWidth, kTooLarge).err());
 }
 
-TEST_F(GlfwWindowTest, SetKeyCallback) {
-  RecordProperty("Test Description", "SetKeyCallback does not throw");
-  RecordProperty("Expected Result", "No exception");
-  glfwWindow->SetKeyCallback(KeyCallback);
+TEST_F(GlfwWindowTest, CreateAcceptsEmptyTitle) {
+  EXPECT_TRUE(GlfwWindow::Create(*context, "", kWidth, kHeight).ok());
 }
 
-TEST_F(GlfwWindowTest, SwapBuffersAndPollEvents) {
-  RecordProperty("Test Description", "SwapBuffersAndPollEvents does not throw");
-  RecordProperty("Expected Result", "No exception");
-  glfwWindow->SwapBuffersAndPollEvents();
+// --- Context lifetime -------------------------------------------------------
+
+TEST_F(GlfwWindowTest, MovedFromContextIsRejected) {
+  auto result = GlfwContext::Create();
+  ASSERT_TRUE(result.ok()) << result.error();
+  GlfwContext source = std::move(result.value());
+  GlfwContext target = std::move(source);
+
+  EXPECT_FALSE(source.IsInitialized());  // NOLINT(bugprone-use-after-move)
+  EXPECT_TRUE(target.IsInitialized());
+  EXPECT_TRUE(GlfwWindow::Create(source, "w", kWidth, kHeight).err());
 }
 
-TEST_F(GlfwWindowTest, GetWindowSize) {
-  RecordProperty("Test Description", "GetWindowSize returns valid dimensions");
-  RecordProperty("Expected Result", "width >= 800, height >= 600");
-  auto [width, height] = glfwWindow->GetWindowSize();
-  EXPECT_GE(width, 800);
-  EXPECT_GE(height, 600);
+TEST_F(GlfwWindowTest, DestroyingSecondContextKeepsGlfwAlive) {
+  {
+    auto second = GlfwContext::Create();
+    ASSERT_TRUE(second.ok()) << second.error();
+  }  // ref count drops back to 1: glfwTerminate() must not run
+
+  auto result = GlfwWindow::Create(*context, "after", kWidth, kHeight);
+  ASSERT_TRUE(result.ok()) << result.error();
+  EXPECT_FALSE(window->WindowShouldClose());
 }
 
-TEST_F(GlfwWindowTest, SetWindowSize) {
-  RecordProperty("Test Description", "SetWindowSize does not throw");
-  RecordProperty("Expected Result", "No exception");
-  glfwWindow->SetWindowSize(1000, 1000);
+// --- Move semantics ---------------------------------------------------------
+
+TEST_F(GlfwWindowTest, MoveConstructionTransfersHandle) {
+  GLFWwindow* const kHandle = window->GetWindow();
+  GlfwWindow moved(std::move(*window));
+  EXPECT_EQ(moved.GetWindow(), kHandle);
+  EXPECT_EQ(window->GetWindow(), nullptr);  // NOLINT(bugprone-use-after-move)
 }
 
-TEST_F(GlfwWindowTest, WindowShouldClose) {
-  RecordProperty("Test Description",
-                 "WindowShouldClose returns false on a fresh window");
-  RecordProperty("Expected Result", "false");
-  EXPECT_FALSE(glfwWindow->WindowShouldClose());
+TEST_F(GlfwWindowTest, MoveAssignmentReplacesHandle) {
+  auto other = GlfwWindow::Create(*context, "other", 400, 300);
+  ASSERT_TRUE(other.ok()) << other.error();
+  GLFWwindow* const kOtherHandle = other.value().GetWindow();
+
+  *window = std::move(other.value());
+  EXPECT_EQ(window->GetWindow(), kOtherHandle);
+  EXPECT_EQ(other.value().GetWindow(), nullptr);
 }
 
-TEST_F(GlfwWindowTest, DestroyAndRecreate) {
-  RecordProperty("Test Description",
-                 "Destroying and recreating GlfwWindow works correctly");
-  RecordProperty("Expected Result", "New window is non-null");
-
-  glfwWindow.reset();
-  glfwWindow =
-      std::make_unique<Mgtt::Window::GlfwWindow>("test-window", 800, 600);
-  EXPECT_NE(glfwWindow->GetWindow(), nullptr);
+TEST_F(GlfwWindowTest, SelfMoveAssignmentKeepsHandle) {
+  GLFWwindow* const kHandle = window->GetWindow();
+  GlfwWindow& alias = *window;
+  *window = std::move(alias);
+  EXPECT_EQ(window->GetWindow(), kHandle);
 }
 
-TEST_F(GlfwWindowTest, GetWindowSizeAfterResize) {
-  RecordProperty("Test Description",
-                 "GetWindowSize reflects SetWindowSize change");
-  RecordProperty("Expected Result", "width == 1024, height == 768");
+// --- Size -------------------------------------------------------------------
 
-  glfwWindow->SetWindowSize(1024, 768);
-  auto [width, height] = glfwWindow->GetWindowSize();
-  EXPECT_EQ(width, 1024);
-  EXPECT_EQ(height, 768);
+TEST_F(GlfwWindowTest, InitialWindowSizeMatchesRequest) {
+  EXPECT_TRUE(WaitForWindowSize(*window, kWidth, kHeight));
 }
 
-TEST_F(GlfwWindowTest, MultipleWindows) {
-  RecordProperty("Test Description", "Multiple windows can coexist");
-  RecordProperty("Expected Result", "Both windows are non-null");
+TEST_F(GlfwWindowTest, FramebufferIsAtLeastWindowSize) {
+  auto [winWidth, winHeight] = window->GetWindowSize();
+  auto [fbWidth, fbHeight] = window->GetFramebufferSize();
+  EXPECT_GE(fbWidth, winWidth);  // larger on HiDPI / Retina
+  EXPECT_GE(fbHeight, winHeight);
+}
 
-  auto window2 =
-      std::make_unique<Mgtt::Window::GlfwWindow>("second-window", 400, 400);
-  EXPECT_NE(glfwWindow->GetWindow(), nullptr);
-  EXPECT_NE(window2->GetWindow(), nullptr);
+TEST_F(GlfwWindowTest, SetWindowSizeResizes) {
+  ASSERT_TRUE(window->SetWindowSize(640, 480).ok());
+  EXPECT_TRUE(WaitForWindowSize(*window, 640, 480));
+}
+
+TEST_F(GlfwWindowTest, SetWindowSizeRejectsInvalidDimensions) {
+  EXPECT_TRUE(window->SetWindowSize(0, 480).err());
+  EXPECT_TRUE(
+      window->SetWindowSize(std::numeric_limits<uint32_t>::max(), 480).err());
+}
+
+// --- Callbacks & events -----------------------------------------------------
+
+TEST_F(GlfwWindowTest, CallbacksAreInstalled) {
+  window->SetKeyCallback(KeyCallback);
+  window->SetScrollCallback(ScrollCallback);
+  window->SetFramebufferSizeCallback(FramebufferSizeCallback);
+
+  // glfwSet*Callback returns the previously installed callback.
+  EXPECT_EQ(glfwSetKeyCallback(window->GetWindow(), nullptr), &KeyCallback);
+  EXPECT_EQ(glfwSetScrollCallback(window->GetWindow(), nullptr),
+            &ScrollCallback);
+  EXPECT_EQ(glfwSetFramebufferSizeCallback(window->GetWindow(), nullptr),
+            &FramebufferSizeCallback);
+}
+
+TEST_F(GlfwWindowTest, SwapBuffersAndPollEventsKeepsWindowOpen) {
+  window->SwapBuffersAndPollEvents();
+  EXPECT_FALSE(window->WindowShouldClose());
+}
+
+TEST_F(GlfwWindowTest, WindowShouldCloseReflectsCloseFlag) {
+  EXPECT_FALSE(window->WindowShouldClose());
+  glfwSetWindowShouldClose(window->GetWindow(), GLFW_TRUE);
+  EXPECT_TRUE(window->WindowShouldClose());
+}
+
+// --- Multiple windows -------------------------------------------------------
+
+TEST_F(GlfwWindowTest, SecondWindowTakesCurrentContextUntilSwitchedBack) {
+  auto second = GlfwWindow::Create(*context, "second", 400, 400);
+  ASSERT_TRUE(second.ok()) << second.error();
+  EXPECT_EQ(glfwGetCurrentContext(), second.value().GetWindow());
+
+  window->MakeContextCurrent();
+  EXPECT_EQ(glfwGetCurrentContext(), window->GetWindow());
 }
 
 }  // namespace Mgtt::Window::Test

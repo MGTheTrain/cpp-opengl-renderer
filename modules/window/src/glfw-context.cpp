@@ -22,14 +22,66 @@
 
 #include <glfw-context.h>
 
-#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace Mgtt::Window {
-GlfwContext::GlfwContext() {
-  if (glfwInit() == 0) {
-    throw std::runtime_error("Failed to initialize GLFW");
+
+namespace {
+
+int refCount = 0;
+std::string lastError;
+
+// Installed before glfwInit() so init failures are described too.
+// Note: this replaces any error callback set elsewhere.
+void ErrorCallback(int code, const char* description) {
+  lastError = "GLFW error " + std::to_string(code) + ": " +
+              (description != nullptr ? description : "unknown");
+}
+
+}  // namespace
+
+Mgtt::Common::Result<GlfwContext> GlfwContext::Create() {
+  if (refCount == 0) {
+    glfwSetErrorCallback(ErrorCallback);
+    if (glfwInit() == GLFW_FALSE) {
+      return Mgtt::Common::Result<GlfwContext>::Err(
+          "Failed to initialize GLFW: " + TakeLastError());
+    }
+  }
+  ++refCount;
+
+  GlfwContext context;
+  context.owns_ = true;
+  return Mgtt::Common::Result<GlfwContext>::Ok(std::move(context));
+}
+
+GlfwContext::~GlfwContext() noexcept { Release(); }
+
+GlfwContext::GlfwContext(GlfwContext&& other) noexcept
+    : owns_(std::exchange(other.owns_, false)) {}
+
+GlfwContext& GlfwContext::operator=(GlfwContext&& other) noexcept {
+  if (this != &other) {
+    Release();
+    owns_ = std::exchange(other.owns_, false);
+  }
+  return *this;
+}
+
+void GlfwContext::Release() noexcept {
+  if (!owns_) {
+    return;
+  }
+  owns_ = false;
+  if (--refCount == 0) {
+    glfwTerminate();
   }
 }
 
-GlfwContext::~GlfwContext() noexcept { glfwTerminate(); }
+std::string GlfwContext::TakeLastError() {
+  std::string error = std::exchange(lastError, std::string{});
+  return error.empty() ? "no details reported by GLFW" : error;
+}
+
 }  // namespace Mgtt::Window
