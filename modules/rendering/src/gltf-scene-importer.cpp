@@ -356,23 +356,27 @@ Result<bool> AppendPrimitive(Mesh& mesh, const tinygltf::Primitive& primitive,
   prim.aabb.min = glm::vec3(FLT_MAX);
   prim.aabb.max = glm::vec3(-FLT_MAX);
 
+  const AccessorView& kPositions = positions.value();
+  const std::optional<AccessorView>& kNormals = normals.value();
+  const std::optional<AccessorView>& kTexcoords = texcoords.value();
+
   for (size_t vtx = 0; vtx < kVertexCount; ++vtx) {
-    const auto kPosition = positions.value().Read<glm::vec3>(vtx);
+    const auto kPosition = kPositions.Read<glm::vec3>(vtx);
     mesh.vertexPositionAttribs.push_back(kPosition);
     prim.aabb.min = glm::min(prim.aabb.min, kPosition);
     prim.aabb.max = glm::max(prim.aabb.max, kPosition);
 
     glm::vec3 normal(0.0f);
-    if (normals.value().has_value()) {
-      normal = normals.value()->Read<glm::vec3>(vtx);
+    if (kNormals.has_value()) {
+      normal = kNormals->Read<glm::vec3>(vtx);
       const float kLength = glm::length(normal);
       normal = kLength > 0.0f ? normal / kLength : glm::vec3(0.0f);
     }
     mesh.vertexNormalAttribs.push_back(normal);
 
-    mesh.vertexTextureAttribs.push_back(
-        texcoords.value().has_value() ? texcoords.value()->Read<glm::vec2>(vtx)
-                                      : glm::vec2(0.0f));
+    mesh.vertexTextureAttribs.push_back(kTexcoords.has_value()
+                                            ? kTexcoords->Read<glm::vec2>(vtx)
+                                            : glm::vec2(0.0f));
   }
 
   const auto kBase = static_cast<uint32_t>(kVertexStart);

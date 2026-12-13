@@ -146,7 +146,7 @@ class OpenGlViewer {
   void RenderFrame();
   void UpdateMatrices(int width, int height);
   void RenderScene();
-  void RenderEnvMap();
+  void RenderEnvMap() const;
   void RenderUi(int width, int height);
   void EndFrame();
 

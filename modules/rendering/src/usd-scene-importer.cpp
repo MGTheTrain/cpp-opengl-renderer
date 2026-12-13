@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstring>
 #include <glm/glm.hpp>
 #include <iostream>
@@ -86,7 +87,7 @@ Result<std::vector<std::string>> LoadTextures(
                              resolvedPath.find(":/") != std::string::npos ||
                              resolvedPath.find(":\\") != std::string::npos;
       if (!kAbsolute) {
-        resolvedPath = kBaseDir + resolvedPath;
+        resolvedPath.insert(0, kBaseDir);
       }
     }
     texture.path = !resolvedPath.empty()
@@ -113,8 +114,9 @@ Result<std::vector<std::string>> LoadTextures(
           return Result<std::vector<std::string>>::Err(
               "Truncated texture data: " + texture.path);
         }
-        texture.pixels.assign(buffer.data.begin(),
-                              buffer.data.begin() + kTexels);
+        texture.pixels.assign(
+            buffer.data.begin(),
+            buffer.data.begin() + static_cast<std::ptrdiff_t>(kTexels));
       } else if (buffer.componentType == tydra::ComponentType::Float) {
         if (buffer.data.size() < kTexels * sizeof(float)) {
           return Result<std::vector<std::string>>::Err(
@@ -127,7 +129,7 @@ Result<std::vector<std::string>> LoadTextures(
           std::memcpy(&value, buffer.data.data() + (i * sizeof(float)),
                       sizeof(float));
           texture.pixels[i] = static_cast<unsigned char>(
-              (std::clamp(value, 0.0f, 1.0f) * 255.0f) + 0.5f);
+              std::lround(std::clamp(value, 0.0F, 1.0F) * 255.0F));
         }
       } else {
         std::cout << "Skipping texture with unsupported texel type "
