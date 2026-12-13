@@ -29,6 +29,9 @@
 #include <usd-scene-importer.h>
 
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <glm/glm.hpp>
 #include <string>
 
 namespace Mgtt::Rendering::Test {
@@ -41,6 +44,42 @@ constexpr const char* kCatPlane =
     "assets/scenes/texture-cat/texture-cat-plane.usda";
 constexpr const char* kCatTexture =
     "assets/scenes/texture-cat/textures/texture-cat.jpg";
+
+constexpr const char* kTriangleUsda = R"usda(#usda 1.0
+
+def Mesh "Triangle"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (2, 0, 0), (0, 2, 0)]
+}
+)usda";
+
+constexpr const char* kTriangleWithNormalsUsda = R"usda(#usda 1.0
+
+def Mesh "Triangle"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (2, 0, 0), (0, 2, 0)]
+    normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+        interpolation = "vertex"
+    )
+}
+)usda";
+
+/**
+ * @brief Write a .usda file to the test output directory (below the working
+ * directory, not the world-writable system temp dir) and return its path.
+ */
+std::string WriteUsda(const std::string& fileName, const std::string& content) {
+  const auto kDir = std::filesystem::current_path() / "test-output" /
+                    "usd-scene-importer-test";
+  std::filesystem::create_directories(kDir);
+  const auto kPath = kDir / fileName;
+  std::ofstream(kPath) << content;
+  return kPath.string();
+}
 
 }  // namespace
 
@@ -132,6 +171,47 @@ TEST_F(UsdSceneImporterTest, LoadMissingFileReturnsErr) {
 
 TEST_F(UsdSceneImporterTest, LoadUnsupportedSuffixReturnsErr) {
   EXPECT_TRUE(importer.Load(scene, "scene.obj").err());
+}
+
+TEST_F(UsdSceneImporterTest, UntexturedMeshGetsDefaultAttributes) {
+  const auto kResult =
+      importer.Load(scene, WriteUsda("triangle.usda", kTriangleUsda));
+  ASSERT_TRUE(kResult.ok()) << kResult.error();
+  ASSERT_EQ(scene.nodes.size(), 1u);
+  EXPECT_TRUE(scene.textureMap.empty());
+
+  const auto& mesh = *scene.nodes[0]->mesh;
+  EXPECT_EQ(mesh.vertexPositionAttribs.size(), 3u);
+  EXPECT_EQ(mesh.vertexNormalAttribs.size(), 3u);
+  EXPECT_EQ(mesh.vertexTextureAttribs.size(), 3u);
+  EXPECT_EQ(mesh.indices.size(), 3u);
+  EXPECT_FLOAT_EQ(scene.aabb.scale, 2.0f);
+}
+
+TEST_F(UsdSceneImporterTest, PerVertexNormalsAreCopied) {
+  const auto kResult = importer.Load(
+      scene, WriteUsda("triangle-normals.usda", kTriangleWithNormalsUsda));
+  ASSERT_TRUE(kResult.ok()) << kResult.error();
+  const auto& normals = scene.nodes[0]->mesh->vertexNormalAttribs;
+  ASSERT_EQ(normals.size(), 3u);
+  for (const auto& normal : normals) {
+    EXPECT_EQ(normal, glm::vec3(0.0f, 0.0f, 1.0f));
+  }
+}
+
+TEST_F(UsdSceneImporterTest, FaceIndexBeyondPointsReturnsErr) {
+  constexpr const char* kBadIndexUsda = R"usda(#usda 1.0
+
+def Mesh "Triangle"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 7]
+    point3f[] points = [(0, 0, 0), (2, 0, 0), (0, 2, 0)]
+}
+)usda";
+  const auto kResult =
+      importer.Load(scene, WriteUsda("bad-index.usda", kBadIndexUsda));
+  EXPECT_TRUE(kResult.err());
 }
 
 TEST_F(UsdSceneImporterTest, FailedLoadLeavesSceneUntouched) {

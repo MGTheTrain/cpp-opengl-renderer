@@ -35,6 +35,7 @@ if(NOT BUILD_WEB)
         gltf-scene-importer-test.cpp
         usd-scene-importer-test.cpp
         texture-manager-test.cpp
+        scene-uploader-test.cpp
     )
 
     add_executable(${TESTING_TARGET} ${RENDERING_TEST_SRC})

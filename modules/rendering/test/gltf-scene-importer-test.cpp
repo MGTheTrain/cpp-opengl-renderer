@@ -26,10 +26,12 @@
 #include <gtest/gtest.h>
 #include <scene-uploader.h>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <glm/glm.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,15 +45,68 @@ const ShaderPaths kPbrShaderPaths{"assets/shader/core/pbr.vert",
 constexpr const char* kWaterBottle =
     "assets/scenes/water-bottle/WaterBottle.gltf";
 
+// glTF component types
+constexpr int kUnsignedByte = 5121;
+constexpr int kUnsignedShort = 5123;
+constexpr int kUnsignedInt = 5125;
+constexpr int kFloat = 5126;
+
 /**
  * @brief Parts of the generated test triangle that individual tests vary.
  */
 struct TriangleSpec {
-  std::vector<uint16_t> indices{0, 1, 2};
-  std::string nodes = R"([{"mesh":0}])";
-  std::string primitiveExtras;  // e.g. R"(,"material":5)"
+  std::vector<uint32_t> indices{0, 1, 2};
+  int indexComponentType = kUnsignedShort;
   bool indexed = true;
+  std::string nodes = R"([{"mesh":0}])";
+  std::string attributes = R"("POSITION":0)";
+  // Accessor 0 (positions) without its bufferView.
+  std::string positionAccessor =
+      R"("componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[2,2,0])";
+  std::string primitiveExtras;  // e.g. R"(,"material":5)"
+  std::string topLevelExtras;   // e.g. R"(,"materials":[...])"
 };
+
+std::filesystem::path TestOutputDir() {
+  const auto kDir = std::filesystem::current_path() / "test-output" /
+                    "gltf-scene-importer-test";
+  std::filesystem::create_directories(kDir);
+  return kDir;
+}
+
+size_t IndexSize(int componentType) {
+  switch (componentType) {
+    case kUnsignedByte:
+      return 1;
+    case kUnsignedShort:
+      return 2;
+    default:
+      return 4;
+  }
+}
+
+std::vector<unsigned char> EncodeIndices(const TriangleSpec& spec) {
+  const size_t kSize = IndexSize(spec.indexComponentType);
+  std::vector<unsigned char> out;
+  for (const uint32_t kIndex : spec.indices) {
+    std::array<unsigned char, 4> bytes{};
+    if (spec.indexComponentType == kUnsignedByte) {
+      const auto kValue = static_cast<uint8_t>(kIndex);
+      std::memcpy(bytes.data(), &kValue, sizeof(kValue));
+    } else if (spec.indexComponentType == kUnsignedShort) {
+      const auto kValue = static_cast<uint16_t>(kIndex);
+      std::memcpy(bytes.data(), &kValue, sizeof(kValue));
+    } else if (spec.indexComponentType == kFloat) {
+      const auto kValue = static_cast<float>(kIndex);
+      std::memcpy(bytes.data(), &kValue, sizeof(kValue));
+    } else {
+      std::memcpy(bytes.data(), &kIndex, sizeof(kIndex));
+    }
+    out.insert(out.end(), bytes.begin(),
+               bytes.begin() + static_cast<std::ptrdiff_t>(kSize));
+  }
+  return out;
+}
 
 /**
  * @brief Write a minimal glTF triangle (2 units wide, flat in z) plus its
@@ -60,40 +115,42 @@ struct TriangleSpec {
  */
 std::string WriteTriangleGltf(const std::string& fileName,
                               const TriangleSpec& spec = {}) {
-  const auto kDir = std::filesystem::current_path() / "test-output" /
-                    "gltf-scene-importer-test";
-  std::filesystem::create_directories(kDir);
+  const auto kDir = TestOutputDir();
   const std::string kBinName = fileName + ".bin";
 
   const float kPositions[] = {0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f, 2.f, 0.f};
   std::vector<unsigned char> bin(sizeof(kPositions));
   std::memcpy(bin.data(), kPositions, sizeof(kPositions));
-  const size_t kIndexOffset = bin.size();
-  bin.resize(kIndexOffset + (spec.indices.size() * sizeof(uint16_t)));
-  std::memcpy(bin.data() + kIndexOffset, spec.indices.data(),
-              spec.indices.size() * sizeof(uint16_t));
+  const std::vector<unsigned char> kIndexBytes = EncodeIndices(spec);
+  bin.insert(bin.end(), kIndexBytes.begin(), kIndexBytes.end());
   std::ofstream(kDir / kBinName, std::ios::binary)
       .write(reinterpret_cast<const char*>(bin.data()),
              static_cast<std::streamsize>(bin.size()));
 
   const std::string kIndices = spec.indexed ? R"(,"indices":1)" : std::string{};
   const std::string kJson =
-      R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
-      R"("nodes":)" +
-      spec.nodes + "," +
-      R"("meshes":[{"primitives":[{"attributes":{"POSITION":0})" + kIndices +
-      spec.primitiveExtras + "}]}]," + R"("buffers":[{"uri":")" + kBinName +
-      R"(","byteLength":)" + std::to_string(bin.size()) + "}]," +
-      R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)" +
+      R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":)" +
+      spec.nodes + R"(,"meshes":[{"primitives":[{"attributes":{)" +
+      spec.attributes + "}" + kIndices + spec.primitiveExtras + "}]}]" +
+      spec.topLevelExtras + R"(,"buffers":[{"uri":")" + kBinName +
+      R"(","byteLength":)" + std::to_string(bin.size()) + "}]" +
+      R"(,"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)" +
       R"({"buffer":0,"byteOffset":36,"byteLength":)" +
-      std::to_string(spec.indices.size() * sizeof(uint16_t)) + "}]," +
-      R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,)" +
-      R"("type":"VEC3","min":[0,0,0],"max":[2,2,0]},)" +
-      R"({"bufferView":1,"componentType":5123,"count":)" +
+      std::to_string(kIndexBytes.size()) + "}]" +
+      R"(,"accessors":[{"bufferView":0,)" + spec.positionAccessor + "}," +
+      R"({"bufferView":1,"componentType":)" +
+      std::to_string(spec.indexComponentType) + R"(,"count":)" +
       std::to_string(spec.indices.size()) + R"(,"type":"SCALAR"}]})";
 
   const auto kPath = kDir / fileName;
   std::ofstream(kPath) << kJson;
+  return kPath.string();
+}
+
+std::string WriteTextFile(const std::string& fileName,
+                          const std::string& content) {
+  const auto kPath = TestOutputDir() / fileName;
+  std::ofstream(kPath) << content;
   return kPath.string();
 }
 
@@ -208,6 +265,85 @@ TEST_F(GltfSceneImporterTest, NonTrianglePrimitiveIsSkipped) {
   EXPECT_EQ(scene.nodes[0]->mesh, nullptr);
 }
 
+TEST_F(GltfSceneImporterTest, UnsignedByteAndIntIndicesAreRead) {
+  for (const int kType : {kUnsignedByte, kUnsignedInt}) {
+    TriangleSpec spec;
+    spec.indexComponentType = kType;
+    const std::string kName = "mgtt-indices-" + std::to_string(kType) + ".gltf";
+    Scene loaded;
+    const auto kResult = importer.Load(loaded, WriteTriangleGltf(kName, spec));
+    ASSERT_TRUE(kResult.ok()) << kResult.error();
+    EXPECT_EQ(loaded.nodes[0]->mesh->indices, (std::vector<uint32_t>{0, 1, 2}))
+        << kType;
+  }
+}
+
+TEST_F(GltfSceneImporterTest, NormalsAreNormalized) {
+  TriangleSpec spec;
+  spec.attributes = R"("POSITION":0,"NORMAL":0)";  // positions as normals
+  ASSERT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-normals.gltf", spec)).ok());
+  const auto& normals = scene.nodes[0]->mesh->vertexNormalAttribs;
+  ASSERT_EQ(normals.size(), 3u);
+  EXPECT_EQ(normals[0], glm::vec3(0.0f));  // zero length stays zero
+  EXPECT_EQ(normals[1], glm::vec3(1.0f, 0.0f, 0.0f));
+  EXPECT_EQ(normals[2], glm::vec3(0.0f, 1.0f, 0.0f));
+}
+
+TEST_F(GltfSceneImporterTest, NodeTransformsAreRead) {
+  TriangleSpec spec;
+  spec.nodes =
+      R"([{"mesh":0,"translation":[1,2,3],"rotation":[0,0,0,1],"scale":[2,2,2]}])";
+  ASSERT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-trs.gltf", spec)).ok());
+  EXPECT_EQ(scene.nodes[0]->pos, glm::vec3(1.0f, 2.0f, 3.0f));
+  EXPECT_EQ(scene.nodes[0]->scale, glm::vec3(2.0f));
+}
+
+TEST_F(GltfSceneImporterTest, NodeMatrixIsRead) {
+  TriangleSpec spec;
+  spec.nodes = R"([{"mesh":0,"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,5,0,0,1]}])";
+  ASSERT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-matrix.gltf", spec)).ok());
+  EXPECT_FLOAT_EQ(scene.nodes[0]->matrix[3][0], 5.0f);  // translation x
+}
+
+TEST_F(GltfSceneImporterTest, ChildNodesBuildATree) {
+  TriangleSpec spec;
+  spec.nodes = R"([{"children":[1]},{"mesh":0}])";
+  ASSERT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-tree.gltf", spec)).ok());
+  ASSERT_EQ(scene.nodes.size(), 1u);
+  EXPECT_EQ(scene.nodes[0]->mesh, nullptr);
+  ASSERT_EQ(scene.nodes[0]->children.size(), 1u);
+  EXPECT_NE(scene.nodes[0]->children[0]->mesh, nullptr);
+  EXPECT_FLOAT_EQ(scene.aabb.scale, 2.0f);  // child bounds reach the scene
+}
+
+TEST_F(GltfSceneImporterTest, MaterialAlphaModesAndMissingTextures) {
+  TriangleSpec spec;
+  spec.primitiveExtras = R"(,"material":0)";
+  spec.topLevelExtras =
+      R"(,"materials":[)"
+      R"({"alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":7}}},)"
+      R"({"alphaMode":"BLEND","normalTexture":{"index":0}},)"
+      R"({"alphaMode":"OPAQUE"},)"
+      R"({"alphaMode":"UNKNOWN"}],)"
+      R"("textures":[{"source":3}])";
+  const auto kResult =
+      importer.Load(scene, WriteTriangleGltf("mgtt-materials.gltf", spec));
+  ASSERT_TRUE(kResult.ok()) << kResult.error();
+
+  ASSERT_EQ(scene.materials.size(), 4u);
+  EXPECT_EQ(scene.materials[0].alphaMode, AlphaMode::MASK);
+  EXPECT_EQ(scene.materials[1].alphaMode, AlphaMode::BLEND);
+  EXPECT_EQ(scene.materials[2].alphaMode, AlphaMode::OPAQ);
+  EXPECT_EQ(scene.materials[3].alphaMode, AlphaMode::NONE);
+  // Texture index out of range / texture without a valid image: no texture.
+  EXPECT_TRUE(scene.materials[0].baseColorTexture.path.empty());
+  EXPECT_TRUE(scene.materials[1].normalTexture.path.empty());
+}
+
 // --- Load: invalid input ----------------------------------------------------
 
 TEST_F(GltfSceneImporterTest, LoadMissingFileReturnsErr) {
@@ -222,11 +358,38 @@ TEST_F(GltfSceneImporterTest, LoadUnsupportedSuffixReturnsErr) {
   EXPECT_TRUE(importer.Load(scene, "scene.obj").err());
 }
 
+TEST_F(GltfSceneImporterTest, InvalidJsonReturnsErr) {
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTextFile("mgtt-invalid.gltf", "not json"))
+          .err());
+}
+
+TEST_F(GltfSceneImporterTest, InvalidBinaryReturnsErr) {
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTextFile("mgtt-invalid.glb", "not a glb"))
+          .err());
+}
+
+TEST_F(GltfSceneImporterTest, FileWithoutSceneReturnsErr) {
+  EXPECT_TRUE(importer
+                  .Load(scene, WriteTextFile("mgtt-noscene.gltf",
+                                             R"({"asset":{"version":"2.0"}})"))
+                  .err());
+}
+
 TEST_F(GltfSceneImporterTest, IndexOutOfRangeReturnsErr) {
   TriangleSpec spec;
   spec.indices = {0, 1, 7};
   EXPECT_TRUE(
       importer.Load(scene, WriteTriangleGltf("mgtt-badindex.gltf", spec))
+          .err());
+}
+
+TEST_F(GltfSceneImporterTest, FloatIndicesReturnErr) {
+  TriangleSpec spec;
+  spec.indexComponentType = kFloat;
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-floatidx.gltf", spec))
           .err());
 }
 
@@ -237,11 +400,68 @@ TEST_F(GltfSceneImporterTest, CyclicNodeGraphReturnsErr) {
       importer.Load(scene, WriteTriangleGltf("mgtt-cycle.gltf", spec)).err());
 }
 
+TEST_F(GltfSceneImporterTest, ChildIndexOutOfRangeReturnsErr) {
+  TriangleSpec spec;
+  spec.nodes = R"([{"mesh":0,"children":[9]}])";
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-badchild.gltf", spec))
+          .err());
+}
+
+TEST_F(GltfSceneImporterTest, MeshIndexOutOfRangeReturnsErr) {
+  TriangleSpec spec;
+  spec.nodes = R"([{"mesh":4}])";
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-badmesh.gltf", spec)).err());
+}
+
 TEST_F(GltfSceneImporterTest, MaterialIndexOutOfRangeReturnsErr) {
   TriangleSpec spec;
   spec.primitiveExtras = R"(,"material":5)";
   EXPECT_TRUE(
       importer.Load(scene, WriteTriangleGltf("mgtt-badmat.gltf", spec)).err());
+}
+
+TEST_F(GltfSceneImporterTest, MissingPositionReturnsErr) {
+  TriangleSpec spec;
+  spec.attributes = R"("NORMAL":0)";
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-nopos.gltf", spec)).err());
+}
+
+TEST_F(GltfSceneImporterTest, PositionAccessorOutOfRangeReturnsErr) {
+  TriangleSpec spec;
+  spec.attributes = R"("POSITION":9)";
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-badacc.gltf", spec)).err());
+}
+
+TEST_F(GltfSceneImporterTest, WrongPositionTypeReturnsErr) {
+  TriangleSpec spec;
+  spec.positionAccessor = R"("componentType":5126,"count":3,"type":"VEC2")";
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-vec2pos.gltf", spec)).err());
+}
+
+TEST_F(GltfSceneImporterTest, NonFloatPositionReturnsErr) {
+  TriangleSpec spec;
+  spec.positionAccessor = R"("componentType":5123,"count":3,"type":"VEC3")";
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-u16pos.gltf", spec)).err());
+}
+
+TEST_F(GltfSceneImporterTest, AccessorExceedingBufferViewReturnsErr) {
+  TriangleSpec spec;
+  spec.positionAccessor = R"("componentType":5126,"count":4,"type":"VEC3")";
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-overrun.gltf", spec)).err());
+}
+
+TEST_F(GltfSceneImporterTest, TexcoordWithWrongTypeReturnsErr) {
+  TriangleSpec spec;
+  spec.attributes = R"("POSITION":0,"TEXCOORD_0":0)";  // VEC3, not VEC2
+  EXPECT_TRUE(
+      importer.Load(scene, WriteTriangleGltf("mgtt-badtex.gltf", spec)).err());
 }
 
 // --- Strong guarantee
