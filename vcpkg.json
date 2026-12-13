@@ -8,7 +8,10 @@
         "stb",
         "tinygltf",
         "mgtt-tinyusdz",
-        "nativefiledialog-extended",
+        {
+            "name": "nativefiledialog-extended",
+            "default-features": false
+        },
         "gtest",
         {
             "name": "imgui",
