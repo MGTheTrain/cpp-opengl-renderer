@@ -55,11 +55,14 @@ struct TriangleSpec {
 
 /**
  * @brief Write a minimal glTF triangle (2 units wide, flat in z) plus its
- * .bin buffer to the temp directory and return the .gltf path.
+ * .bin buffer to the test output directory (below the working directory, not
+ * the world-writable system temp dir) and return the .gltf path.
  */
 std::string WriteTriangleGltf(const std::string& fileName,
                               const TriangleSpec& spec = {}) {
-  const auto kDir = std::filesystem::temp_directory_path();
+  const auto kDir = std::filesystem::current_path() / "test-output" /
+                    "gltf-scene-importer-test";
+  std::filesystem::create_directories(kDir);
   const std::string kBinName = fileName + ".bin";
 
   const float kPositions[] = {0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f, 2.f, 0.f};

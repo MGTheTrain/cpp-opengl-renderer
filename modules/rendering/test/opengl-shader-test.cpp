@@ -41,12 +41,16 @@ const ShaderPaths kMissingPaths{"assets/shader/core/does-not-exist.vert",
                                 "assets/shader/core/does-not-exist.frag"};
 
 /**
- * @brief Write shader source to a temp file and return its path.
+ * @brief Write shader source to a file in the test output directory (below the
+ * working directory, not the world-writable system temp dir) and return its
+ * path.
  */
 std::string WriteTempShader(const std::string& fileName,
                             const std::string& source) {
-  const auto kPath =
-      std::filesystem::temp_directory_path() / ("mgtt-test-" + fileName);
+  const auto kDir =
+      std::filesystem::current_path() / "test-output" / "opengl-shader-test";
+  std::filesystem::create_directories(kDir);
+  const auto kPath = kDir / fileName;
   std::ofstream(kPath) << source;
   return kPath.string();
 }

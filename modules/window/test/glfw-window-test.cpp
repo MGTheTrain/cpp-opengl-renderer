@@ -148,7 +148,7 @@ TEST_F(GlfwWindowTest, MoveAssignmentReplacesHandle) {
   ASSERT_TRUE(other.ok()) << other.error();
   GLFWwindow* const kOtherHandle = other.value().GetWindow();
 
-  *window = std::move(other.value());
+  window = std::move(other.value());
   EXPECT_EQ(window->GetWindow(), kOtherHandle);
   EXPECT_EQ(other.value().GetWindow(), nullptr);
 }
@@ -156,7 +156,7 @@ TEST_F(GlfwWindowTest, MoveAssignmentReplacesHandle) {
 TEST_F(GlfwWindowTest, SelfMoveAssignmentKeepsHandle) {
   GLFWwindow* const kHandle = window->GetWindow();
   GlfwWindow& alias = *window;
-  *window = std::move(alias);
+  window = std::move(alias);
   EXPECT_EQ(window->GetWindow(), kHandle);
 }
 
