@@ -110,8 +110,10 @@ TEST_F(TextureManagerTest, LoadFromHdrValidPath) {
   const std::pair<std::string_view, std::string_view> kEnvMapPaths{
       "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
 
-  Mgtt::Rendering::RenderTexturesContainer container(
+  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
       kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  auto container = std::move(created).value();
 
   const auto result =
       textureManager->LoadFromHdr(container, "assets/texture/surgery.jpg");
@@ -141,8 +143,10 @@ TEST_F(TextureManagerTest, LoadBrdfLutValid) {
   const std::pair<std::string_view, std::string_view> kEnvMapPaths{
       "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
 
-  Mgtt::Rendering::RenderTexturesContainer container(
+  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
       kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  auto container = std::move(created).value();
 
   glGenFramebuffers(1, &container.fboId);
   glGenRenderbuffers(1, &container.rboId);
@@ -196,8 +200,11 @@ TEST_F(TextureManagerTest, RenderTexturesContainerMoveConstruct) {
   const std::pair<std::string_view, std::string_view> kEnvMapPaths{
       "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
 
-  Mgtt::Rendering::RenderTexturesContainer container(
+  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
       kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  auto container = std::move(created).value();
+
   glGenFramebuffers(1, &container.fboId);
   const uint32_t kOriginalFbo = container.fboId;
 
@@ -221,8 +228,11 @@ TEST_F(TextureManagerTest, RenderTexturesContainerMoveAssign) {
   const std::pair<std::string_view, std::string_view> kEnvMapPaths{
       "assets/shader/core/envMap.vert", "assets/shader/core/envMap.frag"};
 
-  Mgtt::Rendering::RenderTexturesContainer container(
+  auto created = Mgtt::Rendering::RenderTexturesContainer::Create(
       kEq2CubeMapPaths, kBrdfLutPaths, kEnvMapPaths);
+  ASSERT_TRUE(created.ok()) << created.error();
+  auto container = std::move(created).value();
+
   glGenFramebuffers(1, &container.fboId);
   const uint32_t kOriginalFbo = container.fboId;
 

@@ -21,13 +21,18 @@
 // SOFTWARE.
 
 #pragma once
+
 #include <result.h>
 
-#include <string>
 #include <string_view>
 #include <utility>
 
 namespace Mgtt::Rendering {
+
+/**
+ * @brief (vertex shader path, fragment shader path)
+ */
+using ShaderPaths = std::pair<std::string_view, std::string_view>;
 
 /**
  * @brief Interface for managing shaders in a 3D rendering context.
@@ -36,25 +41,29 @@ class IShader {
  public:
   virtual ~IShader() noexcept = default;
 
-  IShader() = default;
-  IShader(const IShader&) = delete;
-  IShader& operator=(const IShader&) = delete;
-  IShader(IShader&&) noexcept = default;
-  IShader& operator=(IShader&&) noexcept = default;
-
   /**
-   * @brief Compile the shader program from vertex and fragment shader files.
+   * @brief (Re)compile the program from vertex and fragment shader files.
    *
-   * @param shaderPaths Pair of (vertex path, fragment path).
-   * @return Ok on success, Err with a descriptive message on failure.
+   * Strong guarantee: on failure, any previously compiled program is kept,
+   * so a failed hot reload does not leave the shader unusable.
+   *
+   * @return Ok on success, Err naming the failing file and stage.
    */
   [[nodiscard]] virtual Mgtt::Common::Result<void> Compile(
-      const std::pair<std::string_view, std::string_view>& shaderPaths) = 0;
+      const ShaderPaths& shaderPaths) = 0;
 
   /**
    * @brief Delete the shader program and reset state.
    */
   virtual void Clear() noexcept = 0;
+
+ protected:
+  // Protected (CG C.67): no slicing through IShader&, derived types movable.
+  IShader() = default;
+  IShader(const IShader&) = delete;
+  IShader& operator=(const IShader&) = delete;
+  IShader(IShader&&) noexcept = default;
+  IShader& operator=(IShader&&) noexcept = default;
 };
 
 }  // namespace Mgtt::Rendering

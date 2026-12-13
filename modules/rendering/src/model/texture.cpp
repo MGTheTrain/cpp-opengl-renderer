@@ -23,6 +23,8 @@
 #include <texture.h>
 
 #include <iostream>
+#include <string>
+#include <utility>
 
 namespace Mgtt::Rendering {
 
@@ -51,6 +53,36 @@ OcclusionTexture::OcclusionTexture(Texture&& texture, float strength)
 
 BaseColorTexture::BaseColorTexture(Texture&& texture, const glm::vec4& color)
     : Texture(std::move(texture)), color(color) {}
+
+Mgtt::Common::Result<RenderTexturesContainer> RenderTexturesContainer::Create(
+    const ShaderPaths& eq2CubeMapShaderPaths,
+    const ShaderPaths& brdfLutShaderPaths,
+    const ShaderPaths& envMapShaderPaths) {
+  using Mgtt::Common::Result;
+
+  // Earlier shaders are released by RAII if a later one fails.
+  auto eq2CubeMap = OpenGlShader::Create(eq2CubeMapShaderPaths);
+  if (eq2CubeMap.err()) {
+    return Result<RenderTexturesContainer>::Err("eq2CubeMap shader: " +
+                                                eq2CubeMap.error());
+  }
+  auto brdfLut = OpenGlShader::Create(brdfLutShaderPaths);
+  if (brdfLut.err()) {
+    return Result<RenderTexturesContainer>::Err("brdfLut shader: " +
+                                                brdfLut.error());
+  }
+  auto envMap = OpenGlShader::Create(envMapShaderPaths);
+  if (envMap.err()) {
+    return Result<RenderTexturesContainer>::Err("envMap shader: " +
+                                                envMap.error());
+  }
+
+  RenderTexturesContainer container;
+  container.eq2CubeMapShader = std::move(eq2CubeMap).value();
+  container.brdfLutShader = std::move(brdfLut).value();
+  container.envMapShader = std::move(envMap).value();
+  return Result<RenderTexturesContainer>::Ok(std::move(container));
+}
 
 RenderTexturesContainer::~RenderTexturesContainer() noexcept { Clear(); }
 
@@ -92,29 +124,6 @@ RenderTexturesContainer& RenderTexturesContainer::operator=(
   }
   return *this;
 }
-
-RenderTexturesContainer::RenderTexturesContainer(
-    const std::pair<std::string, std::string>& eq2CubeMapShaderPaths,
-    const std::pair<std::string, std::string>& brdfLutShaderPaths,
-    const std::pair<std::string, std::string>& envMapShaderPaths)
-    : eq2CubeMapShader(OpenGlShader(eq2CubeMapShaderPaths)),
-      brdfLutShader(OpenGlShader(brdfLutShaderPaths)),
-      envMapShader(OpenGlShader(envMapShaderPaths)) {}
-
-RenderTexturesContainer::RenderTexturesContainer(
-    const std::pair<std::string_view, std::string_view>& eq2CubeMapShaderPaths,
-    const std::pair<std::string_view, std::string_view>& brdfLutShaderPaths,
-    const std::pair<std::string_view, std::string_view>& envMapShaderPaths)
-    : RenderTexturesContainer(
-          std::pair<std::string, std::string>{
-              std::string(eq2CubeMapShaderPaths.first),
-              std::string(eq2CubeMapShaderPaths.second)},
-          std::pair<std::string, std::string>{
-              std::string(brdfLutShaderPaths.first),
-              std::string(brdfLutShaderPaths.second)},
-          std::pair<std::string, std::string>{
-              std::string(envMapShaderPaths.first),
-              std::string(envMapShaderPaths.second)}) {}
 
 void RenderTexturesContainer::Clear() {
   auto delTex = [](uint32_t& texId) {
