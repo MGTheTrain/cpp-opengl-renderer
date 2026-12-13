@@ -26,22 +26,20 @@
 #include <GLES3/gl3.h>
 #else
 #include <GL/glew.h>
-#include <nfd.h>
 #endif
+
 #include <glfw-context.h>
 #include <glfw-window.h>
 #include <gltf-scene-importer.h>
-#include <imgui.h>
-#include <imgui_impl_glfw.h>
-#include <imgui_impl_opengl3.h>
+#include <iscene-importer.h>
 #include <opengl-shader.h>
+#include <result.h>
 #include <scene-uploader.h>
 #include <texture-manager.h>
 #include <usd-scene-importer.h>
 
+#include <cstdint>
 #include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
 #include <memory>
 #include <string_view>
 
@@ -104,10 +102,23 @@ struct TransformVectors {
   glm::vec3 scale{1.0f};
 };
 
-// Viewer
+/**
+ * @brief glTF / USD viewer with image-based lighting and an ImGui panel.
+ */
 class OpenGlViewer {
  public:
-  OpenGlViewer();
+  /**
+   * @brief Create the window, GL context, shaders, IBL resources and UI, and
+   * load the default scene (a failing default scene is only logged).
+   *
+   * Returned behind a unique_ptr because the object must not move: ImGui
+   * and the Emscripten main loop keep pointers to it and its window.
+   *
+   * @return Err if any required resource cannot be created.
+   */
+  [[nodiscard]] static Mgtt::Common::Result<std::unique_ptr<OpenGlViewer>>
+  Create();
+
   ~OpenGlViewer();
 
   OpenGlViewer(const OpenGlViewer&) = delete;
@@ -115,26 +126,33 @@ class OpenGlViewer {
   OpenGlViewer(OpenGlViewer&&) = delete;
   OpenGlViewer& operator=(OpenGlViewer&&) = delete;
 
+  /**
+   * @brief Desktop: run until the window closes. Web: render one frame.
+   */
   void Run();
 
  private:
+  OpenGlViewer(Mgtt::Window::GlfwContext&& context,
+               Mgtt::Window::GlfwWindow&& window,
+               Mgtt::Rendering::OpenGlShader&& pbrShader,
+               Mgtt::Rendering::RenderTexturesContainer&& ibl);
+
   // Lifecycle
-  void InitGl();
-  void InitImGui();
-  void LoadDefaultScene();
-  void LoadDefaultIbl();
+  [[nodiscard]] Mgtt::Common::Result<void> InitImGui();
+  [[nodiscard]] Mgtt::Common::Result<void> LoadDefaultIbl();
+  [[nodiscard]] Mgtt::Common::Result<void> LoadScene(std::string_view path);
 
   // Per-frame pipeline
   void RenderFrame();
-  void UpdateMatrices();
+  void UpdateMatrices(int width, int height);
   void RenderScene();
   void RenderEnvMap();
-  void RenderUi();
+  void RenderUi(int width, int height);
   void EndFrame();
 
   // Scene traversal
-  void TraverseNode(const std::shared_ptr<Mgtt::Rendering::Node>& node) const;
-  void RenderMesh(const std::shared_ptr<Mgtt::Rendering::Node>& node) const;
+  void TraverseNode(const Mgtt::Rendering::Node& node) const;
+  void RenderMesh(const Mgtt::Rendering::Mesh& mesh) const;
   void BindMeshTextures(const Mgtt::Rendering::PbrMaterial& mat) const;
 
   // ImGui panels
@@ -143,28 +161,28 @@ class OpenGlViewer {
   void PanelLight();
 
   // Helpers
-  void ReloadScene(std::string_view path);
-  static void FramebufferSizeCallback(GLFWwindow*, int32_t w, int32_t h);
+  [[nodiscard]] Mgtt::Rendering::ISceneImporter* ImporterFor(
+      std::string_view path);
+  static void FramebufferSizeCallback(GLFWwindow*, int width, int height);
 
   // Platform constants
   struct Platform {
-    static std::pair<std::string_view, std::string_view>
-    PbrShaderPaths() noexcept;
-    static std::pair<std::string_view, std::string_view>
-    Eq2CubeMapPaths() noexcept;
-    static std::pair<std::string_view, std::string_view>
-    BrdfLutPaths() noexcept;
-    static std::pair<std::string_view, std::string_view> EnvMapPaths() noexcept;
+    static Mgtt::Rendering::ShaderPaths PbrShaderPaths() noexcept;
+    static Mgtt::Rendering::ShaderPaths Eq2CubeMapPaths() noexcept;
+    static Mgtt::Rendering::ShaderPaths BrdfLutPaths() noexcept;
+    static Mgtt::Rendering::ShaderPaths EnvMapPaths() noexcept;
     static const char* ImGuiGlslVersion() noexcept;
   };
 
-  // State
-  std::unique_ptr<Mgtt::Window::GlfwContext> glfwContext_;
-  std::unique_ptr<Mgtt::Window::GlfwWindow> window_;
-  std::unique_ptr<Mgtt::Rendering::GltfSceneImporter> gltfSceneImporter_;
-  std::unique_ptr<Mgtt::Rendering::UsdSceneImporter> usdSceneImporter_;
-  std::unique_ptr<Mgtt::Rendering::SceneUploader> sceneUploader_;
-  std::unique_ptr<Mgtt::Rendering::TextureManager> textureManager_;
+  // State. Declaration order matters: members are destroyed in reverse, so
+  // the GL objects (scene_, ibl_) go before the window and its context.
+  Mgtt::Window::GlfwContext glfwContext_;
+  Mgtt::Window::GlfwWindow window_;
+
+  Mgtt::Rendering::GltfSceneImporter gltfSceneImporter_;
+  Mgtt::Rendering::UsdSceneImporter usdSceneImporter_;
+  Mgtt::Rendering::SceneUploader sceneUploader_;
+  Mgtt::Rendering::TextureManager textureManager_;
 
   Mgtt::Rendering::Scene scene_;
   Mgtt::Rendering::RenderTexturesContainer ibl_;
@@ -176,8 +194,7 @@ class OpenGlViewer {
   glm::vec3 cameraPos_{0.0f, 0.0f, -3.0f};
   float scaleIblAmbient_{1.0f};
   bool showEnvMap_{false};
-  float windowW_{1000.0f};
-  float windowH_{1000.0f};
+  bool imguiInitialized_{false};
 };
 
 }  // namespace Mgtt::Apps

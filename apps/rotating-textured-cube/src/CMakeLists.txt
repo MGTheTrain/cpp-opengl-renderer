@@ -18,57 +18,49 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.13)
 
 set(TARGET rotating_textured_cube)
 project(${TARGET})
 
-set(ROTATING_TEXTURED_CUBE_SRC rotating-textured-cube.cpp)
-
-add_executable(${TARGET} ${ROTATING_TEXTURED_CUBE_SRC})
+add_executable(${TARGET} rotating-textured-cube.cpp)
 
 target_compile_definitions(${TARGET} PRIVATE MGTT_ROTATING_TEXTURED_CUBE)
+target_compile_features(${TARGET} PRIVATE cxx_std_17)
+# Same error model as the libraries: Result instead of exceptions.
+mgtt_disable_exceptions(${TARGET})
 
-if(${BUILD_WEB})
-    set(WEB_THIRD_PARTY_FOLDER ../../../assets/web/third-party)
+# window and rendering provide their own (and common's) include paths.
+target_link_libraries(${TARGET} PRIVATE window rendering)
+target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 
-    # Emscripten -s flags must be passed as a single string, not as list items
-    # in target_compile_options, otherwise clang treats each value as a filename
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -s WASM=1 -s USE_GLFW=3 \
-        -s FULL_ES3=1 -fwasm-exceptions -s ASSERTIONS=2 -s SAFE_HEAP=1 \
-        --preload-file ../../../../assets \
-        --exclude-file ../../../../assets/web \
-        --exclude-file ../../../../assets/scenes/glTF-Sample-Models \
-        -s NO_EXIT_RUNTIME=1 -s TOTAL_MEMORY=1024MB -O3")
+set(ASSETS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../assets)
 
-    target_include_directories(${TARGET} PRIVATE
-        ${WEB_THIRD_PARTY_FOLDER}/glm
-        ${WEB_THIRD_PARTY_FOLDER}/tinygltf
+if(BUILD_WEB)
+    # Link-time Emscripten settings live on the executable. "SHELL:" keeps
+    # option/value pairs together; "src@dst" places the assets at /assets in
+    # the virtual file system regardless of the build directory. Only the
+    # shader and texture folders are needed.
+    # USE_GLFW and FULL_ES3 come from the window and rendering targets.
+    target_link_options(${TARGET} PRIVATE
+        -sWASM=1
+        -sASSERTIONS=2
+        -sSAFE_HEAP=1
+        -sNO_EXIT_RUNTIME=1
+        -sTOTAL_MEMORY=1024MB
+        "SHELL:--preload-file ${ASSETS_DIR}/shader@/assets/shader"
+        "SHELL:--preload-file ${ASSETS_DIR}/texture@/assets/texture"
     )
 else()
     if(WIN32)
-        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/
-            DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_BUILD_TYPE}/assets/
-            PATTERN "glTF-Sample-Models" EXCLUDE
-            PATTERN ".git" EXCLUDE)
-    elseif(APPLE OR UNIX)
-        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/
-            DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/assets/
-            PATTERN "glTF-Sample-Models" EXCLUDE
-            PATTERN ".git" EXCLUDE)
+        set(ASSETS_DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_BUILD_TYPE}/assets/)
     else()
-        message(WARNING "Unsupported platform")
+        set(ASSETS_DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/assets/)
     endif()
+    file(COPY ${ASSETS_DIR}/
+        DESTINATION ${ASSETS_DESTINATION}
+        PATTERN "glTF-Sample-Models" EXCLUDE
+        PATTERN ".git" EXCLUDE)
 endif()
-
-target_link_libraries(${TARGET} PRIVATE window rendering)
-
-target_include_directories(${TARGET} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../modules/common/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../modules/rendering/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../modules/rendering/include/model
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../modules/window/include
-)
 
 install(TARGETS ${TARGET})
