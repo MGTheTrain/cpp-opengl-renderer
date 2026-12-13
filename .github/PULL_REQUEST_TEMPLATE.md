@@ -1,7 +1,7 @@
 # Checklist
 
 - [ ] Pre-commit hooks pass locally (`pre-commit run --all-files`)
-- [ ] clang-tidy passes locally (`find modules apps -name '*.cpp' | grep -v third-party | xargs clang-tidy -p build --config-file=.clang-tidy`)
+- [ ] clang-tidy passes locally (`find modules apps -name '*.cpp' -not -path '*/test/*' | xargs -P"$(nproc)" clang-tidy -p build-tidy --config-file=.clang-tidy`)
 - [ ] Tests added or updated for changed behaviour, and they pass locally
 - [ ] CI is green (build, tests, ASAN, CodeQL, Sonar)
 - [ ] PR title follows conventional commits (e.g. `feat:`, `fix:`, `chore:`, `docs:`); breaking changes are marked with `!`
