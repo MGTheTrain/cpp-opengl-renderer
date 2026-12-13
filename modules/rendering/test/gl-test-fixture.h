@@ -101,6 +101,8 @@ class GlTestFixture : public ::testing::Test {
     if (window == nullptr) {
       GTEST_SKIP() << "No GL context: " << initError;
     }
+    while (glGetError() != GL_NO_ERROR) {
+    }  // drop errors left by earlier tests
   }
 
   /**
