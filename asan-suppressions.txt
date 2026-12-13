@@ -1,5 +1,7 @@
-# Xlib/Mesa allocate once at startup and never free; reported via GLFW's
-# runtime-loaded X11 (shows as <unknown module>).
+# Xlib/Mesa allocate once at startup and never free. GLFW 3.5 loads X11 at
+# runtime and unloads it in glfwTerminate, so these frames show as
+# <unknown module>; match on the GLFW entry points instead.
+leak:_glfwConnectX11
 leak:_glfwInitX11
 leak:_glfwInitGLX
 leak:_glfwCreateWindowX11
