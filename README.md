@@ -170,6 +170,12 @@ open docs/doxygen/html/index.html       # macOS
 xdg-open docs/doxygen/html/index.html   # Linux
 ```
 
+## Releases
+
+Prebuilt packages for Linux, macOS, Windows and the web are attached to each
+[GitHub Release](https://github.com/MGTheTrain/cpp-opengl-renderer/releases).
+How versions are numbered and how to create a release: [release.md](./docs/release.md).
+
 ## Apps
 
 | App | Description |
