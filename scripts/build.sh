@@ -57,7 +57,7 @@ if [[ "$NoWebBuild" == true ]]; then
   fi
 
   if [ "$NoTests" = false ]; then
-    echo -e "$BLUE INFO: $NC Configuring combined test + app build (Debug)"
+    echo -e "$BLUE INFO: $NC Configuring combined test + app build (${BuildType})"
     cmake -B build \
       -DBUILD_LIB=ON -DBUILD_TEST=ON -DBUILD_APP=ON -DBUILD_PACKAGE=ON \
       -DCMAKE_BUILD_TYPE="${BuildType}" \
@@ -66,7 +66,7 @@ if [[ "$NoWebBuild" == true ]]; then
       .
     cmake --build build --parallel --config "${BuildType}"
     echo -e "$BLUE INFO: $NC Running tests"
-    cd build && ctest -C "${BuildType}" --verbose && cd ..
+    ctest --test-dir build -C "${BuildType}" --output-on-failure
   else
     echo -e "$BLUE INFO: $NC Configuring app-only build (${BuildType})"
     cmake -B build \
@@ -81,7 +81,10 @@ if [[ "$NoWebBuild" == true ]]; then
   echo -e "$BLUE INFO: $NC Build (${BuildType}) complete"
 
 else
-  echo "Source the emscripten SDK first, e.g. source <path>/emsdk_env.sh"
+  if ! command -v emcmake >/dev/null 2>&1; then
+    echo "emcmake not found: source the Emscripten SDK first, e.g. source <path>/emsdk_env.sh"
+    exit 1
+  fi
   echo "Note: tinyusdz will be pre-built and installed for Emscripten"
 
   TINYUSDZ_SRC=${currentDir}/../assets/web/third-party/tinyusdz
@@ -90,8 +93,11 @@ else
   if [ ! -f "${TINYUSDZ_INSTALL}/share/tinyusdz/tinyusdzConfig.cmake" ]; then
     echo -e "$BLUE INFO: $NC Pre-building tinyusdz for Emscripten"
     mkdir -p "${TINYUSDZ_INSTALL}"
+    # Third-party code: silence its warnings (they flood CI logs) and
+    # force-include <cstdint>, which tinyusdz relies on arriving transitively.
     emcmake cmake -S "${TINYUSDZ_SRC}" -B "${TINYUSDZ_SRC}/build-wasm" \
       -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CXX_FLAGS="-w -include cstdint" \
       -DTINYUSDZ_BUILD_TESTS=OFF \
       -DTINYUSDZ_BUILD_EXAMPLES=OFF \
       -DTINYUSDZ_BUILD_BENCHMARKS=OFF \
@@ -110,16 +116,15 @@ else
     echo -e "$BLUE INFO: $NC tinyusdz already pre-built, skipping"
   fi
 
-  mkdir -vp build
-  cd build
-  emcmake cmake \
+  echo -e "$BLUE INFO: $NC Configuring web build (${BuildType})"
+  emcmake cmake -B build \
     -DBUILD_LIB=ON -DBUILD_TEST=OFF -DBUILD_APP=ON -DBUILD_PACKAGE=ON -DBUILD_WEB=ON \
+    -DCMAKE_BUILD_TYPE="${BuildType}" \
     -DTINYUSDZ_INSTALL_PREFIX="${TINYUSDZ_INSTALL}" \
     ${REVISION_ARG} \
-    ..
-  make -j8
-  echo -e "$BLUE INFO: $NC Web build complete"
-  cd ..
+    .
+  cmake --build build --parallel
+  echo -e "$BLUE INFO: $NC Web build (${BuildType}) complete"
 fi
 
 cd "$currentDir"
