@@ -18,21 +18,22 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-cmake_minimum_required(VERSION 3.13)
+# 3.19 for string(JSON)
+cmake_minimum_required(VERSION 3.19)
 
-# Single source of truth for the version: the `version` file. Read before
+# vcpkg.json is the single source of the project version. Read before
 # project() so project(VERSION) sets PROJECT_VERSION{,_MAJOR,_MINOR,_PATCH}.
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/version" MGTT_VERSION_FILE)
-string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" MGTT_VERSION "${MGTT_VERSION_FILE}")
-if(NOT MGTT_VERSION)
-    message(FATAL_ERROR "No MAJOR.MINOR.PATCH version in 'version': '${MGTT_VERSION_FILE}'")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" MGTT_MANIFEST)
+string(JSON MGTT_VERSION GET "${MGTT_MANIFEST}" version-string)
+if(NOT MGTT_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "No MAJOR.MINOR.PATCH version-string in vcpkg.json: '${MGTT_VERSION}'")
 endif()
 
 project(cpp-opengl-renderer VERSION ${MGTT_VERSION} LANGUAGES C CXX)
 
-# Re-run configure when the version file changes.
+# Re-run configure when the manifest (and thus the version) changes.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/version")
+    "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
 
 # Defaults for every target, including third-party code; our own targets
 # additionally request cxx_std_17 via target_compile_features.
@@ -54,7 +55,7 @@ if(BUILD_TEST)
 endif()
 
 if(BUILD_WEB)
-    include(cmake/WebDependencies.cmake)
+    include(WebDependencies)
 endif()
 
 add_subdirectory(modules)
