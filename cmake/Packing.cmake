@@ -40,6 +40,11 @@ else()
         FILES_MATCHING PATTERN "*.*"
     )
 
+    install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/texture-cat
+        DESTINATION bin/assets/scenes
+        FILES_MATCHING PATTERN "*.*"
+    )
+
     install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/assets/shader
         DESTINATION bin/assets
         FILES_MATCHING PATTERN "*.*"

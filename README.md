@@ -26,7 +26,7 @@ A cross-platform C++ OpenGL renderer supporting glTF and USD scene loading with 
 - CMake ≥ 3.25 (for `CMakePresets.json`; the project itself requires ≥ 3.13)
 - GNU Make on macOS / Linux (preinstalled with Xcode Command Line Tools / `build-essential`)
 - vcpkg via the `third-party/vcpkg` submodule: `make bootstrap`
-- For glTF sample scenes: `git submodule update --init assets/scenes/glTF-Sample-Models`
+- More glTF test scenes (optional): [Khronos glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), open them in the viewer via the file dialog
 - For web builds: [Emscripten SDK](https://github.com/emscripten-core/emsdk) 4.0.20 (pinned, see `.devcontainer/scripts/install-dependencies.sh`)
 
 ### Devcontainer
