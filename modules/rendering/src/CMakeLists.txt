@@ -53,13 +53,12 @@ target_include_directories(${TARGET} PUBLIC
 )
 
 if(BUILD_WEB)
-    set(WEB_THIRD_PARTY_FOLDER ${PROJECT_SOURCE_DIR}/../../../assets/web/third-party)
 
     # PUBLIC: glm is used in the public headers, and the tinygltf folder also
     # provides stb_image.h, which texture-manager.h includes.
     target_include_directories(${TARGET} PUBLIC
-        ${WEB_THIRD_PARTY_FOLDER}/glm
-        ${WEB_THIRD_PARTY_FOLDER}/tinygltf
+        ${glm_SOURCE_DIR}
+        ${tinygltf_SOURCE_DIR}
     )
     # Link-time setting, applied to the executables that use this library.
     target_link_options(${TARGET} INTERFACE -sFULL_ES3=1)

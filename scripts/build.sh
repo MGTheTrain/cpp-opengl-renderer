@@ -2,6 +2,9 @@
 
 set -euo pipefail
 
+# A bare --parallel means "unlimited" for Makefiles; default to the core count.
+JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
+
 NoTests=true
 NoWebBuild=true
 BuildType="Debug"
@@ -57,7 +60,7 @@ if [[ "$NoWebBuild" == true ]]; then
 
   echo -e "$BLUE INFO: $NC Configuring preset '${Preset}' (tests: ${BuildTests})"
   cmake --preset "${Preset}" -DBUILD_TEST="${BuildTests}" ${REVISION_ARG[@]+"${REVISION_ARG[@]}"}
-  cmake --build --preset "${Preset}" --parallel
+  cmake --build --preset "${Preset}" --parallel "${JOBS}"
 
   if [ "$NoTests" = false ]; then
     echo -e "$BLUE INFO: $NC Running tests"
@@ -74,10 +77,10 @@ else
   emcmake cmake -B build/web \
     -DBUILD_LIB=ON -DBUILD_TEST=OFF -DBUILD_APP=ON -DBUILD_PACKAGE=ON -DBUILD_WEB=ON \
     -DCMAKE_BUILD_TYPE="${BuildType}" \
-    -DTINYUSDZ_INSTALL_PREFIX="$(pwd)/assets/web/third-party/tinyusdz-install" \
+    -DTINYUSDZ_INSTALL_PREFIX="$(pwd)/build/web-deps/tinyusdz-install" \
     ${REVISION_ARG[@]+"${REVISION_ARG[@]}"} \
     .
-  cmake --build build/web --parallel
+  cmake --build build/web --parallel "${JOBS}"
   echo -e "$BLUE INFO: $NC Web build (${BuildType}) complete"
 fi
 

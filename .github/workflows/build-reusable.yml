@@ -149,8 +149,6 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
-      with:
-        submodules: recursive
 
     - name: Cache Emscripten SDK
       id: cache-emsdk
@@ -166,22 +164,18 @@ jobs:
         /tmp/emsdk/emsdk install "$EMSDK_VERSION"
         /tmp/emsdk/emsdk activate "$EMSDK_VERSION"
 
-    - name: Resolve tinyusdz submodule commit
-      id: tinyusdz
-      run: echo "sha=$(git rev-parse HEAD:assets/web/third-party/tinyusdz)" >> "$GITHUB_OUTPUT"
-
     - name: Cache tinyusdz Emscripten build
       uses: actions/cache@v4
       with:
-        path: assets/web/third-party/tinyusdz-install
-        key: ${{ runner.os }}-tinyusdz-wasm-${{ env.EMSDK_VERSION }}-${{ steps.tinyusdz.outputs.sha }}-${{ hashFiles('scripts/build-tinyusdz-wasm.sh') }}
+        path: build/web-deps/tinyusdz-install
+        key: ${{ runner.os }}-tinyusdz-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('scripts/build-tinyusdz-wasm.sh') }}
 
     - name: Build for web
       env:
         REVISION: ${{ inputs.revision_number }}
       run: |
         source /tmp/emsdk/emsdk_env.sh
-        make web REVISION="$REVISION"
+        CMAKE_BUILD_PARALLEL_LEVEL=4 make web REVISION="$REVISION"
 
     - name: Create web package
       if: ${{ inputs.upload_packages }}
