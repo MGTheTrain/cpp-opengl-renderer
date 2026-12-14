@@ -1,6 +1,3 @@
-[submodule "assets/scenes/glTF-Sample-Models"]
-	path = assets/scenes/glTF-Sample-Models
-	url = https://github.com/KhronosGroup/glTF-Sample-Models.git
 [submodule "third-party/vcpkg"]
 	path = third-party/vcpkg
 	url = https://github.com/microsoft/vcpkg.git

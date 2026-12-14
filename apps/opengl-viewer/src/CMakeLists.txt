@@ -80,7 +80,6 @@ else()
     endif()
     file(COPY ${ASSETS_DIR}/
         DESTINATION ${ASSETS_DESTINATION}
-        PATTERN "glTF-Sample-Models" EXCLUDE
         PATTERN "web" EXCLUDE
         PATTERN ".git" EXCLUDE)
 endif()
