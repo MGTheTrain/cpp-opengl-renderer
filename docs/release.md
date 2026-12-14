@@ -68,8 +68,11 @@ a signed record that it was built by this repository's release workflow from the
 Verify a downloaded package with the GitHub CLI:
 
 ```bash
-gh attestation verify cpp-opengl-renderer-0.18.0-Darwin.zip --repo MGTheTrain/cpp-opengl-renderer
+gh release download v0.18.1 --repo MGTheTrain/cpp-opengl-renderer --pattern '*-Darwin.zip'
+gh attestation verify cpp-opengl-renderer-0.18.1-Darwin.zip --repo MGTheTrain/cpp-opengl-renderer
 ```
+
+Releases before v0.18.1 have no attestations.
 
 Verification fails if the file was modified or did not come from this repository's workflow.
 
