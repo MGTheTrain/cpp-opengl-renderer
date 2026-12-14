@@ -41,9 +41,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/build/vcpkg_installed
-          key: ${{ runner.os }}-vcpkg-installed-${{ hashFiles('**/vcpkg.json') }}
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
           restore-keys: |
-            ${{ runner.os }}-vcpkg-installed-
+            ${{ runner.os }}-vcpkg-
       - name: Run clang-tidy
         run: make tidy
 
@@ -71,9 +71,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/build/vcpkg_installed
-          key: ${{ runner.os }}-vcpkg-installed-${{ hashFiles('**/vcpkg.json') }}
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
           restore-keys: |
-            ${{ runner.os }}-vcpkg-installed-
+            ${{ runner.os }}-vcpkg-
       - name: Install sonar-scanner and gcovr
         run: |
           curl -fsSLo sonar-scanner.zip \
@@ -124,8 +124,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/build/vcpkg_installed
-          key: ${{ runner.os }}-vcpkg-installed-${{ hashFiles('**/vcpkg.json') }}
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
           restore-keys: |
-            ${{ runner.os }}-vcpkg-installed-
+            ${{ runner.os }}-vcpkg-
       - name: Build and test with ASan/UBSan
         run: make asan
