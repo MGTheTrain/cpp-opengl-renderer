@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*.*.*'
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     uses: ./.github/workflows/checks.yml
@@ -22,38 +25,35 @@ jobs:
     runs-on: ubuntu-26.04
     needs: build
     permissions:
-      contents: write
+      contents: write        # GitHub Release
+      id-token: write        # signing the provenance attestation
+      attestations: write
     steps:
-      - name: Download Linux packages
-        uses: actions/download-artifact@v4
-        with:
-          name: linux-packages
-          path: release-artifacts/linux/
+      - uses: actions/checkout@v4
 
-      - name: Download macOS packages
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-packages
-          path: release-artifacts/macos/
+      - name: Tag matches the version in vcpkg.json
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          manifest="$(make -s version)"
+          if [ "$tag" != "$manifest" ]; then
+            echo "::error::Tag v$tag does not match vcpkg.json version $manifest"
+            exit 1
+          fi
 
-      - name: Download Windows packages
+      - name: Download all packages
         uses: actions/download-artifact@v4
         with:
-          name: windows-packages
-          path: release-artifacts/windows/
+          pattern: '*-packages'
+          path: release-artifacts/
+          merge-multiple: true
 
-      - name: Download web packages
-        uses: actions/download-artifact@v4
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
         with:
-          name: web-packages
-          path: release-artifacts/web/
+          subject-path: release-artifacts/*
 
       - name: Attach packages to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          files: |
-            release-artifacts/linux/*
-            release-artifacts/macos/*
-            release-artifacts/windows/*
-            release-artifacts/web/*
+          files: release-artifacts/*

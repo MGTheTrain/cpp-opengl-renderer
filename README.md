@@ -23,7 +23,7 @@ A cross-platform C++ OpenGL renderer supporting glTF and USD scene loading with 
 
 ## Prerequisites
 
-- CMake ≥ 3.25 (for `CMakePresets.json`; the project itself requires ≥ 3.13)
+- CMake ≥ 3.25 (for `CMakePresets.json`; the project itself requires ≥ 3.19)
 - GNU Make on macOS / Linux (preinstalled with Xcode Command Line Tools / `build-essential`)
 - vcpkg via the `third-party/vcpkg` submodule: `make bootstrap`
 - More glTF test scenes (optional): [Khronos glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), open them in the viewer via the file dialog
@@ -172,8 +172,7 @@ xdg-open docs/doxygen/html/index.html   # Linux
 
 ## Releases
 
-Prebuilt packages for Linux, macOS, Windows and the web are attached to each
-[GitHub Release](https://github.com/MGTheTrain/cpp-opengl-renderer/releases).
+Prebuilt packages for Linux, macOS, Windows and the web are attached to each [GitHub Release](https://github.com/MGTheTrain/cpp-opengl-renderer/releases). Each package carries a signed build provenance attestation; see [Verifying Packages](./docs/release.md#verifying-packages).
 How versions are numbered and how to create a release: [release.md](./docs/release.md).
 
 ## Apps

@@ -36,20 +36,21 @@ make package
 
 **2. Commit, push to `main` and wait until CI on `main` is green:**
 ```bash
-git commit -m "chore(release): prepare v0.17.0"
+git commit -m "chore(release): prepare v0.18.0"
 git push origin main
 ```
 
 **3. Create and push an annotated tag:**
 ```bash
-git tag -a v0.17.0 -m "Release v0.17.0
+git tag -a v0.18.0 -m "Release v0.18.0
 
 - Summary of changes"
-git push origin v0.17.0
+git push origin v0.18.0
 ```
 
-Pushing the tag triggers the release pipeline, which builds all platforms, runs the tests and
-attaches these packages to the GitHub Release:
+Pushing the tag triggers the release pipeline. It fails early if the tag does not match the
+version in `vcpkg.json`, then builds all platforms, runs the tests, signs a build provenance
+attestation for every package and attaches them to the GitHub Release:
 
 | Platform | Package |
 |---|---|
@@ -59,6 +60,18 @@ attaches these packages to the GitHub Release:
 | Web | `cpp-opengl-renderer-<version>-web.zip` |
 
 The new version also resets SonarCloud's *new code* period, which the quality gate is measured against.
+
+## Verifying Packages
+
+Every released package has a [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations):
+a signed record that it was built by this repository's release workflow from the tagged commit.
+Verify a downloaded package with the GitHub CLI:
+
+```bash
+gh attestation verify cpp-opengl-renderer-0.18.0-Darwin.zip --repo MGTheTrain/cpp-opengl-renderer
+```
+
+Verification fails if the file was modified or did not come from this repository's workflow.
 
 ## Package Installation
 

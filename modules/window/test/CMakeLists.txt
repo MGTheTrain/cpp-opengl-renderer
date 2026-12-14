@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.19)
 
 if(NOT ${BUILD_WEB})
     set(TESTING_TARGET window_test)
