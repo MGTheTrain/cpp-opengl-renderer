@@ -53,6 +53,10 @@ if(BUILD_TEST)
     enable_testing()
 endif()
 
+if(BUILD_WEB)
+    include(cmake/WebDependencies.cmake)
+endif()
+
 add_subdirectory(modules)
 add_subdirectory(apps)
 

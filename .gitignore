@@ -24,7 +24,6 @@ packages/
 
 # Dependencies
 vcpkg_installed/
-assets/web/third-party/tinyusdz-install/
 
 # Secrets
 secrets.cfg

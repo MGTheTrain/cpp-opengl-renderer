@@ -37,20 +37,19 @@ target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../incl
 set(ASSETS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../assets)
 
 if(BUILD_WEB)
-    set(WEB_THIRD_PARTY_FOLDER ${ASSETS_DIR}/web/third-party)
 
     target_sources(${TARGET} PRIVATE
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/backends/imgui_impl_glfw.cpp
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/backends/imgui_impl_opengl3.cpp
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/imgui_widgets.cpp
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/imgui.cpp
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/imgui_tables.cpp
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/imgui_demo.cpp
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_demo.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
     )
-    target_include_directories(${TARGET} PRIVATE
-        ${WEB_THIRD_PARTY_FOLDER}/imgui
-        ${WEB_THIRD_PARTY_FOLDER}/imgui/backends
+    target_include_directories(${TARGET} SYSTEM PRIVATE
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
     )
 
     # Link-time Emscripten settings live on the executable. "SHELL:" keeps
@@ -82,6 +81,7 @@ else()
     file(COPY ${ASSETS_DIR}/
         DESTINATION ${ASSETS_DESTINATION}
         PATTERN "glTF-Sample-Models" EXCLUDE
+        PATTERN "web" EXCLUDE
         PATTERN ".git" EXCLUDE)
 endif()
 
