@@ -12,7 +12,7 @@
 	url = git@github.com:ocornut/imgui.git
 [submodule "third-party/vcpkg"]
 	path = third-party/vcpkg
-	url = https://github.com/MGTheTrain/vcpkg.git
+	url = https://github.com/microsoft/vcpkg.git
 [submodule "assets/web/third-party/tinyusdz"]
 	path = assets/web/third-party/tinyusdz
 	url = https://github.com/MGTheTrain/tinyusdz.git
