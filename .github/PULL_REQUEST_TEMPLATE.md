@@ -6,7 +6,7 @@
 - [ ] CI is green (build, tests, ASAN, CodeQL, Sonar)
 - [ ] PR title follows conventional commits (e.g. `feat:`, `fix:`, `chore:`, `docs:`); breaking changes are marked with `!`
 - [ ] Code follows the project [coding guidelines](../blob/main/docs/coding-guidelines.md)
-- [ ] Release only: `version`, `Doxyfile`, `sonar-project.properties` and `vcpkg.json` are updated
+- [ ] Release only: version bumped via `make bump-version`
 
 # Description
 

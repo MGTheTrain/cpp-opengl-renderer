@@ -23,6 +23,7 @@ esac
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${REPO_ROOT}/build/coverage"
 COVERAGE_DIR="${REPO_ROOT}/coverage"
+VERSION="$(sed -n 's/.*"version-string": *"\([^"]*\)".*/\1/p' "${REPO_ROOT}/vcpkg.json")"
 
 REQUIRED_TOOLS=(gcovr)
 if [[ "${COVERAGE_ONLY}" == false ]]; then
@@ -70,6 +71,7 @@ fi
 echo "Running SonarCloud analysis (waits for the quality gate)..."
 sonar-scanner \
   -Dsonar.token="${SONAR_TOKEN}" \
+  -Dsonar.projectVersion="${VERSION}" \
   -Dsonar.cfamily.compile-commands="${BUILD_DIR}/compile_commands.json" \
   -Dsonar.coverageReportPaths="${COVERAGE_DIR}/sonarqube.xml" \
   -Dsonar.qualitygate.wait=true

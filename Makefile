@@ -8,6 +8,7 @@
 PRESET   ?= debug
 REVISION ?=
 JOBS     ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+PROJECT_VERSION := $(shell sed -n 's/.*"version-string": *"\([^"]*\)".*/\1/p' vcpkg.json)
 
 UNAME := $(shell uname -s)
 ifeq ($(UNAME),Darwin)
@@ -87,7 +88,15 @@ coverage: ## Coverage report in coverage/index.html (Linux, no upload)
 	./scripts/sonar-scan.sh --coverage-only
 
 docs: ## Doxygen docs into docs/doxygen/html
-	doxygen Doxyfile
+	PROJECT_NUMBER=$(PROJECT_VERSION) doxygen Doxyfile
+
+# --- Release -----------------------------------------------------------------
+
+version: ## Print the project version (from vcpkg.json)
+	@echo $(PROJECT_VERSION)
+
+bump-version: ## Set the project version: make bump-version NEW_VERSION=0.18.0
+	./scripts/bump-version.sh $(NEW_VERSION)
 
 # --- Cleanup -----------------------------------------------------------------
 

@@ -12,7 +12,8 @@ set(CPACK_OUTPUT_FILE_PREFIX "${CMAKE_SOURCE_DIR}/packages")
 
 set(CPACK_PACKAGING_INSTALL_PREFIX ${PACKAGING_INSTALL_PREFIX})
 
-set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+# Use the revision-suffixed version for CPack package names
+set(CPACK_PACKAGE_VERSION ${MGTT_PACKAGE_VERSION})
 
 set(CPACK_PACKAGE_CONTACT "marvin.gajek@outlook.com")
 

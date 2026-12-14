@@ -23,14 +23,11 @@ Which part to bump follows the conventional commits since the last release:
 
 ## Creating a Release
 
-**1. Bump the version** in all of these files:
+**1. Bump the version** (vcpkg.json is the single source; CMake, Sonar and Doxygen read it):
 
-| File | Field |
-|---|---|
-| `version` | the whole file, e.g. `0.17.0` |
-| `Doxyfile` | `PROJECT_NUMBER` |
-| `sonar-project.properties` | `sonar.projectVersion` |
-| `vcpkg.json` | `version` |
+```bash
+make bump-version NEW_VERSION=0.18.0
+```
 
 Optionally check the packages locally (output in `packages/`):
 ```bash
