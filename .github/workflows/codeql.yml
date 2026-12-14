@@ -2,23 +2,23 @@ name: CodeQL
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   analyze:
     name: CodeQL analysis
     runs-on: ubuntu-26.04
     permissions:
+      contents: read
       security-events: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: false
 
       - name: Checkout vcpkg submodule
         run: git submodule update --init third-party/vcpkg
@@ -37,9 +37,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/build/vcpkg_installed
-          key: ${{ runner.os }}-vcpkg-installed-build-${{ hashFiles('**/vcpkg.json') }}
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
           restore-keys: |
-            ${{ runner.os }}-vcpkg-installed-build-
+            ${{ runner.os }}-vcpkg-
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
@@ -49,11 +49,8 @@ jobs:
 
       - name: Build
         run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_LIB=ON -DBUILD_APP=ON -DBUILD_TEST=OFF \
-            -DCMAKE_TOOLCHAIN_FILE=./third-party/vcpkg/scripts/buildsystems/vcpkg.cmake
-          cmake --build build --parallel
+          cmake --preset tidy
+          cmake --build build/tidy --parallel
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v3

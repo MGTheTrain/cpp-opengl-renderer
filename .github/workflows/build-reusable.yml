@@ -40,9 +40,9 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ github.workspace }}/build/vcpkg_installed
-        key: ${{ runner.os }}-vcpkg-installed-build-${{ hashFiles('**/vcpkg.json') }}
+        key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
         restore-keys: |
-          ${{ runner.os }}-vcpkg-installed-build-
+          ${{ runner.os }}-vcpkg-
 
     - name: Build and Test on Linux
       env:
@@ -80,9 +80,9 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ github.workspace }}/build/vcpkg_installed
-        key: ${{ runner.os }}-vcpkg-installed-${{ hashFiles('**/vcpkg.json') }}
+        key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
         restore-keys: |
-          ${{ runner.os }}-vcpkg-installed-
+          ${{ runner.os }}-vcpkg-
 
     - name: Build on Windows
       shell: pwsh
@@ -123,9 +123,9 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ github.workspace }}/build/vcpkg_installed
-        key: ${{ runner.os }}-vcpkg-installed-${{ hashFiles('**/vcpkg.json') }}
+        key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
         restore-keys: |
-          ${{ runner.os }}-vcpkg-installed-
+          ${{ runner.os }}-vcpkg-
 
     - name: Build on macOS
       env:
